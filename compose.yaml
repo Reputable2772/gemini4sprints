@@ -1,0 +1,27 @@
+services:
+  karnataka-aq-investigator:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      args:
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+    image: karnataka-aq-investigator:latest
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "8080"
+      DEFAULT_REGION_ID: ${DEFAULT_REGION_ID:-karnataka}
+      GEMINI_LEAD_MODEL: ${GEMINI_LEAD_MODEL:-gemini-4-neon}
+      GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-gemini-4-hydrogen}
+      GEMINI_SUBAGENT_MODEL: ${GEMINI_SUBAGENT_MODEL:-gemini-4-hydrogen}
+      GEMINI_DECISION_MODEL: ${GEMINI_DECISION_MODEL:-gemini-decision-1}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

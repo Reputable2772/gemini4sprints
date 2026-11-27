@@ -1,0 +1,57 @@
+# Git & VCS
+.git
+.git/
+.gitignore
+.gcloudignore
+
+# Environment variables & secrets (never bake secrets into container images)
+.env
+.env.*
+!.env.example
+.envrc
+
+# Nix & direnv
+.direnv/
+result
+result-*
+flake.nix
+flake.lock
+
+# Node / Frontend host artifacts (prevent NixOS binaries overwriting container npm ci)
+node_modules/
+**/node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Python / Backend virtualenvs & caches
+.venv/
+backend/.venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+backend/.pytest_cache/
+.ruff_cache/
+backend/.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Local runtime Parquet & SQLite files (seeded cleanly inside container image)
+data/
+data/parquet/
+data/*.db*
+*.db-shm
+*.db-wal
+*.db-journal
+*.duckdb.wal
+
+# Documentation, tests, & OS/editor scratch files
+docs/
+backend/tests/
+.DS_Store
+*.swp
+*~
