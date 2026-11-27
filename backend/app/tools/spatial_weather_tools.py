@@ -133,11 +133,11 @@ def analyze_spatial_neighbors_and_wind(
 
         z_val: float | None = None
         rel: SpikeRelationship = "no_data"
-        if pm25_val is not None and status_val != "missing":
+        if pm25_val is not None and status_val not in ("missing", "flatlined", "saturated"):
             eff_med = float(base_med) if base_med is not None else 40.0
             eff_sigma = max((float(base_iqr) if base_iqr is not None else 15.0) * 0.7413, 4.0)
             z_val = round((float(pm25_val) - eff_med) / eff_sigma, 2)
-            if z_val >= 2.5 or float(pm25_val) >= 105.0:
+            if (z_val >= 2.5 and float(pm25_val) >= 75.0) or float(pm25_val) >= 105.0:
                 rel = "synchronous_spike"
             else:
                 # Check trailing 6h up to anchor_ts (strictly <= max_ts) for wind-lagged spike
@@ -151,9 +151,20 @@ def analyze_spatial_neighbors_and_wind(
                 lagged_hit = False
                 for tr in trailing_rows:
                     tr_pm = tr.get("pm25")
-                    if tr_pm is None:
+                    tr_status = str(tr.get("sensor_status") or "ok")
+                    if tr_pm is None or tr_status in ("missing", "flatlined", "saturated"):
                         continue
-                    tr_z = (float(tr_pm) - eff_med) / eff_sigma
+                    if float(tr_pm) < 75.0:
+                        continue
+                    tr_med_raw = tr.get("baseline_pm25_median")
+                    tr_iqr_raw = tr.get("baseline_pm25_iqr")
+                    tr_med = float(tr_med_raw) if tr_med_raw is not None else eff_med
+                    fallback_iqr = float(base_iqr) if base_iqr is not None else 15.0
+                    tr_sigma = max(
+                        (float(tr_iqr_raw) if tr_iqr_raw is not None else fallback_iqr) * 0.7413,
+                        4.0,
+                    )
+                    tr_z = (float(tr_pm) - tr_med) / tr_sigma
                     if tr_z >= 2.5 or float(tr_pm) >= 105.0:
                         lagged_hit = True
                         break

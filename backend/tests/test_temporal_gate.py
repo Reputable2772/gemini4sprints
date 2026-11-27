@@ -651,3 +651,51 @@ async def test_telemetry_spatial_and_precedent_strict_replay_and_uncataloged_cap
     assert json.dumps(prec_res)  # JSON-serializable for Gemini function_result
 
     duck_repo.close()
+
+
+def test_spatial_lagged_spike_uses_per_row_diurnal_baseline_and_75_floor(tmp_path: Path) -> None:
+    """Verify 6h-earlier morning readings (~46 ug/m3) never trigger false lagged_spike at midday."""
+    telemetry_pq = tmp_path / "telemetry_diurnal.parquet"
+    anomalies_pq = tmp_path / "anomalies_diurnal.parquet"
+
+    conn = duckdb.connect(":memory:")
+    conn.execute("SET TimeZone = 'UTC';")
+    conn.execute(
+        f"""
+        COPY (
+            SELECT * FROM (VALUES
+                ('ka_blr_peenya', TIMESTAMPTZ '2025-11-10 09:00:00+00', 999.0, 62.0, 24.0, 6.0, 0.8, 20.0, 24.0, 54.0, 3.1, 78.0, 0.0, 1120.0, 'saturated', 'seeded_golden', 39.5, 14.0),
+                ('ka_blr_sanegurava', TIMESTAMPTZ '2025-11-10 04:00:00+00', 48.0, 82.0, 24.0, 6.0, 0.8, 18.0, 21.0, 66.0, 2.5, 80.0, 0.0, 420.0, 'ok', 'seeded_golden', 46.0, 12.0),
+                ('ka_blr_sanegurava', TIMESTAMPTZ '2025-11-10 09:00:00+00', 26.0, 58.0, 18.0, 5.0, 0.6, 24.0, 25.0, 52.0, 3.0, 78.0, 0.0, 1100.0, 'ok', 'seeded_golden', 29.5, 5.5)
+            ) AS t(
+                station_id, ts, pm25, pm10, no2, so2, co, o3,
+                temp_c, rh_pct, wind_speed_ms, wind_dir_deg, precip_mm, blh_m,
+                sensor_status, data_source, baseline_pm25_median, baseline_pm25_iqr
+            )
+        ) TO '{telemetry_pq}' (FORMAT PARQUET);
+        """
+    )
+    conn.close()
+
+    duck_repo = DuckDBRepo(telemetry_pq, anomalies_pq)
+    reg = RegionRegistry.from_region_config(
+        RegionConfig(
+            region_id="karnataka",
+            display_name="Karnataka Test",
+            default_center=MapCenter(lat=13.0, lon=77.5, zoom=10),
+            stations=[_sample_peenya_station(), _sample_neighbor_station()],
+        )
+    )
+    fence = TemporalFence.build("past_date", "2025-11-10T09:00:00Z")
+    spatial = analyze_spatial_neighbors_and_wind(
+        duckdb_repo=duck_repo,
+        registry=reg,
+        station_id="ka_blr_peenya",
+        fence=fence,
+    )
+
+    assert spatial["multi_station_corroborated"] is False
+    assert spatial["regional_plume_disconfirmed"] is True
+    assert spatial["neighbors"][0]["spike_relationship"] == "clean_normal"
+    duck_repo.close()
+
