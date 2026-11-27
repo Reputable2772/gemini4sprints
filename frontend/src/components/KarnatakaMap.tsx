@@ -348,11 +348,9 @@ export const KarnatakaMap: React.FC<KarnatakaMapProps> = ({
   onSelectStation,
   defaultCenter = { lat: 14.5204, lon: 75.7224, zoom: 7 },
   spatialSummary,
-  googleMapsApiKey,
+  googleMapsApiKey = '',
 }) => {
-  const resolvedApiKey =
-    (googleMapsApiKey ??
-      ((import.meta.env?.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '')).trim();
+  const resolvedApiKey = googleMapsApiKey.trim();
 
   const [deckGlEnabled, setDeckGlEnabled] = useState<boolean>(false);
   const [forceSvgFallback, setForceSvgFallback] = useState<boolean>(false);
@@ -542,7 +540,8 @@ export const KarnatakaMap: React.FC<KarnatakaMapProps> = ({
       {/* Main Map Canvas: Google Maps (@vis.gl/react-google-maps) OR Keyless Geo-Coordinate SVG Fallback */}
       <div className="relative h-[430px] w-full bg-slate-950">
         {useLiveGoogleMaps ? (
-          <APIProvider apiKey={resolvedApiKey}>
+          <div data-testid="karnataka-google-map" className="h-full w-full">
+            <APIProvider apiKey={resolvedApiKey}>
             <GoogleMap
               defaultCenter={{
                 lat: selectedStation?.lat ?? defaultCenter.lat,
@@ -650,6 +649,7 @@ export const KarnatakaMap: React.FC<KarnatakaMapProps> = ({
               />
             </GoogleMap>
           </APIProvider>
+          </div>
         ) : (
           /* Interactive Geo-Coordinate SVG Karnataka Fallback Map (Zero-Key / CI / Offline Ready) */
           <div

@@ -11,6 +11,7 @@ import type {
   PinInvestigationResponse,
   PrecedentListResponse,
   ProvenanceTier,
+  PublicConfigResponse,
   StationListResponse,
   StationTimeseriesResponse,
 } from '../types/api';
@@ -71,6 +72,11 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   return (await response.json()) as T;
+}
+
+/** 0. GET /api/public-config */
+export function fetchPublicConfig(): Promise<PublicConfigResponse> {
+  return requestJson<PublicConfigResponse>('/public-config');
 }
 
 /** 1. GET /api/health */

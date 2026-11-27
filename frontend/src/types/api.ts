@@ -260,6 +260,11 @@ export interface InvestigationDossier {
 // Section 8.2: Exact REST Endpoint Schemas
 // ============================================================================
 
+export interface PublicConfigResponse {
+  region_id: string;
+  google_maps_api_key: string;
+}
+
 export interface HealthResponse {
   status: string;
   region_id: string;

@@ -5,6 +5,7 @@ import {
   fetchAnomalies,
   fetchHealth,
   fetchPrecedents,
+  fetchPublicConfig,
   fetchStations,
   fetchStationTimeseries,
   pinInvestigation,
@@ -26,9 +27,32 @@ import type {
   MapDefaultCenter,
   OperatingMode,
   PrecedentEpisodeItem,
+  PublicConfigResponse,
   StationListItem,
   StationTimeseriesResponse,
 } from './types/api';
+
+/**
+ * Resolves the browser Google Maps JS API key from runtime `/api/public-config`,
+ * falling back to `import.meta.env.VITE_GOOGLE_MAPS_API_KEY || ""` only when
+ * `/api/public-config` settles empty in standalone Vite dev.
+ */
+export function resolveRuntimeMapsApiKey(
+  publicConfig: PublicConfigResponse | null,
+  publicConfigSettled = true,
+  viteDevFallbackKey: string | undefined = import.meta.env?.VITE_GOOGLE_MAPS_API_KEY as
+    | string
+    | undefined,
+): string {
+  const runtimeKey = (publicConfig?.google_maps_api_key ?? '').trim();
+  if (runtimeKey) {
+    return runtimeKey;
+  }
+  if (!publicConfigSettled) {
+    return '';
+  }
+  return (viteDevFallbackKey || '').trim();
+}
 
 const FALLBACK_STATIONS: StationListItem[] = [
   {
@@ -149,6 +173,8 @@ export function App() {
     DEFAULT_PAST_DATE_WINDOW,
   );
 
+  const [publicConfig, setPublicConfig] = useState<PublicConfigResponse | null>(null);
+  const [publicConfigSettled, setPublicConfigSettled] = useState<boolean>(false);
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [stations, setStations] = useState<StationListItem[]>(FALLBACK_STATIONS);
   const [defaultCenter, setDefaultCenter] = useState<MapDefaultCenter>({
@@ -173,28 +199,35 @@ export function App() {
 
   const asOfQueryParam = operatingMode === 'live' ? null : anchorTs;
 
-  // Load regional network stations, flagged anomalies, precedents, and health
+  // Load runtime public config, regional network stations, flagged anomalies, precedents, and health
   const refreshNetworkData = useCallback(async () => {
-    const [healthRes, stationsRes, anomaliesRes, precedentsRes] = await Promise.allSettled([
-      fetchHealth(),
-      fetchStations({
-        region_id: 'karnataka',
-        mode: operatingMode,
-        as_of_ts: asOfQueryParam,
-      }),
-      fetchAnomalies({
-        region_id: 'karnataka',
-        mode: operatingMode,
-        as_of_ts: asOfQueryParam,
-        limit: 50,
-      }),
-      fetchPrecedents({
-        region_id: 'karnataka',
-        mode: operatingMode,
-        as_of_ts: asOfQueryParam,
-        limit: 50,
-      }),
-    ]);
+    const [publicConfigRes, healthRes, stationsRes, anomaliesRes, precedentsRes] =
+      await Promise.allSettled([
+        fetchPublicConfig(),
+        fetchHealth(),
+        fetchStations({
+          region_id: 'karnataka',
+          mode: operatingMode,
+          as_of_ts: asOfQueryParam,
+        }),
+        fetchAnomalies({
+          region_id: 'karnataka',
+          mode: operatingMode,
+          as_of_ts: asOfQueryParam,
+          limit: 50,
+        }),
+        fetchPrecedents({
+          region_id: 'karnataka',
+          mode: operatingMode,
+          as_of_ts: asOfQueryParam,
+          limit: 50,
+        }),
+      ]);
+
+    if (publicConfigRes.status === 'fulfilled') {
+      setPublicConfig(publicConfigRes.value);
+    }
+    setPublicConfigSettled(true);
 
     if (healthRes.status === 'fulfilled') {
       setHealth(healthRes.value);
@@ -260,6 +293,11 @@ export function App() {
       cancelled = true;
     };
   }, [selectedStationId, anchorTs, operatingMode, asOfQueryParam]);
+
+  const googleMapsApiKey = useMemo(
+    () => resolveRuntimeMapsApiKey(publicConfig, publicConfigSettled),
+    [publicConfig, publicConfigSettled],
+  );
 
   const selectedStation = useMemo(
     () =>
@@ -502,6 +540,7 @@ export function App() {
               onSelectStation={handleSelectStation}
               defaultCenter={defaultCenter}
               spatialSummary={stream.dossier?.spatial_summary ?? null}
+              googleMapsApiKey={googleMapsApiKey}
             />
 
             <TelemetryCharts

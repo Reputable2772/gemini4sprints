@@ -2,11 +2,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   createInvestigation,
+  fetchPublicConfig,
   fetchStations,
   getExportMarkdownUrl,
   pinInvestigation,
 } from '../api/client';
-import App from '../App';
+import App, { resolveRuntimeMapsApiKey } from '../App';
 import DossierView, { linkifyInlineCitations } from '../components/DossierView';
 import InvestigationTimeline from '../components/InvestigationTimeline';
 import KarnatakaMap, {
@@ -28,6 +29,7 @@ import type {
   InvestigationDetailResponse,
   InvestigationDossier,
   PrecedentEpisodeItem,
+  PublicConfigResponse,
   SSEEventEnvelope,
   StationListItem,
 } from '../types/api';
@@ -350,6 +352,19 @@ describe('Typed REST API Client Wrappers', () => {
     expect(fetchMock.mock.calls[2][0]).toBe('/api/investigations/inv_99/pin');
     expect(pinRes.provenance_tier).toBe('curated');
 
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () =>
+        ({
+          region_id: 'karnataka',
+          google_maps_api_key: 'AIzaSyRuntimePublicMapsKey',
+        }) satisfies PublicConfigResponse,
+    });
+    const pubCfg = await fetchPublicConfig();
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/public-config');
+    expect(pubCfg.region_id).toBe('karnataka');
+    expect(pubCfg.google_maps_api_key).toBe('AIzaSyRuntimePublicMapsKey');
+
     expect(getExportMarkdownUrl('inv_99')).toBe('/api/investigations/inv_99/export.md');
     vi.unstubAllGlobals();
   });
@@ -439,6 +454,42 @@ describe('UI Component Rendering & Bilingual Forensics Contracts (FR-UI-01..07, 
     expect(html).toContain('data-testid="sparse-district-badge"');
     expect(html).toContain('data-testid="upwind-sector-cone"');
     expect(html).toContain('Deck.gl Plume Pulse');
+  });
+
+  it('hydrates Google Maps key at runtime from PublicConfigResponse and falls back cleanly when empty', () => {
+    const runtimeCfg: PublicConfigResponse = {
+      region_id: 'karnataka',
+      google_maps_api_key: 'AIzaSyRuntimeReferrerRestrictedMapsKey',
+    };
+    const emptyCfg: PublicConfigResponse = {
+      region_id: 'karnataka',
+      google_maps_api_key: '',
+    };
+
+    // Runtime /api/public-config takes precedence over any standalone Vite env fallback
+    expect(resolveRuntimeMapsApiKey(runtimeCfg, true, 'AIzaSyViteDevFallback')).toBe(
+      'AIzaSyRuntimeReferrerRestrictedMapsKey',
+    );
+    // Before /api/public-config settles, stays empty (renders keyless SVG cleanly)
+    expect(resolveRuntimeMapsApiKey(null, false, 'AIzaSyViteDevFallback')).toBe('');
+    // Zero-key container mode: empty /api/public-config + unset Vite env -> ''
+    expect(resolveRuntimeMapsApiKey(emptyCfg, true, undefined)).toBe('');
+    // Standalone Vite dev: empty /api/public-config falls back to VITE_GOOGLE_MAPS_API_KEY
+    expect(resolveRuntimeMapsApiKey(emptyCfg, true, 'AIzaSyViteDevFallback')).toBe(
+      'AIzaSyViteDevFallback',
+    );
+
+    const hydratedHtml = renderToStaticMarkup(
+      <KarnatakaMap
+        stations={sampleStations}
+        selectedStationId="ka_klb_lbs_nagar"
+        onSelectStation={() => {}}
+        googleMapsApiKey={resolveRuntimeMapsApiKey(runtimeCfg, true, '')}
+      />,
+    );
+    expect(hydratedHtml).toContain('data-testid="karnataka-google-map"');
+    expect(hydratedHtml).not.toContain('data-testid="karnataka-svg-map"');
+    expect(hydratedHtml).toContain('Geo-Grid View');
   });
 
   it('renders InvestigationTimeline with thinking turns, EN+KN steps, and Direction Pivot banner', () => {
