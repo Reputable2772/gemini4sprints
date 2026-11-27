@@ -1,1 +1,154 @@
 @import "tailwindcss";
+
+@theme {
+  --font-sans: 'Inter', 'Noto Sans Kannada', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --cockpit-bg: #020617;
+  --cockpit-panel: #0b1120;
+  --cockpit-border: rgba(148, 163, 184, 0.16);
+}
+
+html,
+body {
+  font-family: var(--font-sans);
+  background-color: var(--cockpit-bg);
+  color: #f1f5f9;
+  margin: 0;
+  padding: 0;
+  text-rendering: optimizeLegibility;
+}
+
+/* Subtle scientific radar/grid backdrop for the command cockpit */
+.forensic-grid-bg {
+  background-image:
+    radial-gradient(circle at 18% 0%, rgba(6, 182, 212, 0.08), transparent 42%),
+    radial-gradient(circle at 85% 12%, rgba(99, 102, 241, 0.07), transparent 38%),
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+}
+
+/* Kannada script shaping helper */
+.font-kannada-safe {
+  font-family: 'Inter', 'Noto Sans Kannada', system-ui, sans-serif;
+  line-height: 1.65;
+}
+
+/* Custom subtle scrollbars for telemetry & trace streams */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.7);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.65);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.9);
+}
+
+/* ==========================================================================
+   Kannada-Safe Print-to-PDF Specification (ARCHITECTURE.md Section 10.2, FR-RPT-05)
+   Ensures window.print() generates clean A4 English + Kannada PDFs with zero tofu
+   ========================================================================== */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm 14mm 16mm 14mm;
+  }
+
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body,
+  #root {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-family: 'Inter', 'Noto Sans Kannada', system-ui, sans-serif !important;
+    font-size: 10.5pt !important;
+    line-height: 1.55 !important;
+    width: 100% !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  /* Hide interactive map, toolbar chrome, action buttons, and non-dossier controls */
+  .no-print,
+  header.no-print,
+  nav.no-print,
+  button.no-print {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block !important;
+  }
+
+  .forensic-grid-bg {
+    background: #ffffff !important;
+  }
+
+  /* Expand dossier & pivot trace cleanly across full A4 width */
+  .print-dossier-layout {
+    display: block !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-dossier,
+  .print-dossier * {
+    color: #0f172a !important;
+    border-color: #cbd5e1 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  .print-dossier {
+    background: #ffffff !important;
+    width: 100% !important;
+    max-width: none !important;
+    overflow: visible !important;
+  }
+
+  .print-surface {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1 !important;
+  }
+
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+
+  /* Preserve clickable hrefs and render visible URLs for formal regulatory audit */
+  a[href] {
+    color: #0369a1 !important;
+    text-decoration: underline !important;
+  }
+
+  a.print-citation-link[href^="http"]::after {
+    content: " [" attr(href) "]";
+    font-size: 8.5pt !important;
+    color: #475569 !important;
+    word-break: break-all !important;
+    text-decoration: none !important;
+  }
+}
