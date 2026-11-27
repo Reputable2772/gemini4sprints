@@ -3,6 +3,8 @@ import type {
   AnomalySeverity,
   CreateInvestigationRequest,
   CreateInvestigationResponse,
+  HandoffNoteRequest,
+  HandoffNoteResponse,
   HealthResponse,
   HypothesisId,
   InvestigationDetailResponse,
@@ -12,6 +14,8 @@ import type {
   PrecedentListResponse,
   ProvenanceTier,
   PublicConfigResponse,
+  StationDayRibbonResponse,
+  StationInspectorResponse,
   StationListResponse,
   StationTimeseriesResponse,
 } from '../types/api';
@@ -91,6 +95,33 @@ export function fetchStations(params?: {
   as_of_ts?: string | null;
 }): Promise<StationListResponse> {
   return requestJson<StationListResponse>(`/stations${buildQueryString(params)}`);
+}
+
+/** 2b. GET /api/stations/{station_id}/inspector */
+export function fetchStationInspector(
+  stationId: string,
+  params?: {
+    mode?: OperatingMode;
+    as_of_ts?: string | null;
+  },
+): Promise<StationInspectorResponse> {
+  return requestJson<StationInspectorResponse>(
+    `/stations/${encodeURIComponent(stationId)}/inspector${buildQueryString(params)}`,
+  );
+}
+
+/** 2c. GET /api/stations/{station_id}/day-ribbon */
+export function fetchStationDayRibbon(
+  stationId: string,
+  params?: {
+    date?: string | null;
+    mode?: OperatingMode;
+    as_of_ts?: string | null;
+  },
+): Promise<StationDayRibbonResponse> {
+  return requestJson<StationDayRibbonResponse>(
+    `/stations/${encodeURIComponent(stationId)}/day-ribbon${buildQueryString(params)}`,
+  );
 }
 
 /** 3. GET /api/stations/{station_id}/timeseries */
@@ -176,6 +207,20 @@ export function pinInvestigation(
 ): Promise<PinInvestigationResponse> {
   return requestJson<PinInvestigationResponse>(
     `/investigations/${encodeURIComponent(investigationId)}/pin`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+/** 9b. POST /api/investigations/{investigation_id}/handoff */
+export function saveHandoffNote(
+  investigationId: string,
+  payload: HandoffNoteRequest,
+): Promise<HandoffNoteResponse> {
+  return requestJson<HandoffNoteResponse>(
+    `/investigations/${encodeURIComponent(investigationId)}/handoff`,
     {
       method: 'POST',
       body: JSON.stringify(payload),

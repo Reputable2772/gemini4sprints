@@ -1,65 +1,360 @@
 @import "tailwindcss";
 
-@theme {
-  --font-sans: 'Inter', 'Noto Sans Kannada', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-}
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   VayuDrishti — Environmental Forensics Design System Tokens
+   Default: Crisp Alabaster Light Mode (#FAF9FC / #022448)
+   Toggle:  Dark Mode (.dark -> #121316 / #ADC8F5)
+   ========================================================================== */
 
 :root {
+  color-scheme: light;
+
+  /* Light Mode Surface & Brand Palette */
+  --vd-primary: #022448;
+  --vd-on-primary: #ffffff;
+  --vd-primary-container: #1e3a5f;
+  --vd-on-primary-container: #ebf1ff;
+  --vd-secondary: #555f70;
+  --vd-on-secondary: #ffffff;
+  --vd-secondary-container: #d6e0f4;
+  --vd-on-secondary-container: #121c2a;
+  --vd-tertiary: #341f00;
+  --vd-on-tertiary: #ffffff;
+  --vd-tertiary-container: #ffddb2;
+  --vd-on-tertiary-container: #291800;
+  --vd-error: #ba1a1a;
+  --vd-on-error: #ffffff;
+  --vd-error-container: #ffdad6;
+  --vd-on-error-container: #93000a;
+  --vd-background: #faf9fc;
+  --vd-on-background: #1a1c1e;
+  --vd-surface: #faf9fc;
+  --vd-surface-dim: #dad9dd;
+  --vd-surface-bright: #ffffff;
+  --vd-surface-container-lowest: #ffffff;
+  --vd-surface-container-low: #f4f3f7;
+  --vd-surface-container: #eeedf1;
+  --vd-surface-container-high: #e9e7eb;
+  --vd-surface-container-highest: #e3e2e6;
+  --vd-on-surface: #1a1c1e;
+  --vd-surface-variant: #e0e2eb;
+  --vd-on-surface-variant: #43474e;
+  --vd-outline: #74777f;
+  --vd-outline-variant: #c4c6cf;
+  --vd-inverse-surface: #2f3033;
+  --vd-inverse-on-surface: #f1f0f4;
+  --vd-inverse-primary: #adc8f5;
+
+  /* Semantic Air-Quality Severity & Pivot Palette */
+  --vd-severity-normal: #15803d;
+  --vd-severity-normal-container: #dcfce7;
+  --vd-on-severity-normal-container: #14532d;
+  --vd-severity-moderate: #b45309;
+  --vd-severity-moderate-container: #fef3c7;
+  --vd-on-severity-moderate-container: #78350f;
+  --vd-severity-high: #c2410c;
+  --vd-severity-high-container: #ffedd5;
+  --vd-on-severity-high-container: #7c2d12;
+  --vd-severity-extreme: #b91c1c;
+  --vd-severity-extreme-container: #fee2e2;
+  --vd-on-severity-extreme-container: #7f1d1d;
+  --vd-pivot-accent: #1e3a5f;
+  --vd-pivot-container: #ebf1ff;
+  --vd-on-pivot-container: #001c3b;
+}
+
+.dark {
   color-scheme: dark;
-  --cockpit-bg: #020617;
-  --cockpit-panel: #0b1120;
-  --cockpit-border: rgba(148, 163, 184, 0.16);
+
+  /* Exact VayuDrishti Dark Mode Tokens */
+  --vd-primary: #adc8f5;
+  --vd-on-primary: #133155;
+  --vd-primary-container: #1e3a5f;
+  --vd-on-primary-container: #ebf1ff;
+  --vd-secondary: #bdc7da;
+  --vd-on-secondary: #273140;
+  --vd-secondary-container: #40495a;
+  --vd-on-secondary-container: #d9e3f7;
+  --vd-tertiary: #edbf7f;
+  --vd-on-tertiary: #452b00;
+  --vd-tertiary-container: #503300;
+  --vd-on-tertiary-container: #ffddb2;
+  --vd-error: #ffb4ab;
+  --vd-on-error: #690005;
+  --vd-error-container: #93000a;
+  --vd-on-error-container: #ffdad6;
+  --vd-background: #121316;
+  --vd-on-background: #e3e2e6;
+  --vd-surface: #121316;
+  --vd-surface-dim: #121316;
+  --vd-surface-bright: #38393c;
+  --vd-surface-container-lowest: #0d0e11;
+  --vd-surface-container-low: #1a1c1e;
+  --vd-surface-container: #1e2022;
+  --vd-surface-container-high: #292a2d;
+  --vd-surface-container-highest: #343538;
+  --vd-on-surface: #e3e2e6;
+  --vd-surface-variant: #43474e;
+  --vd-on-surface-variant: #c4c6cf;
+  --vd-outline: #8e9199;
+  --vd-outline-variant: #43474e;
+  --vd-inverse-surface: #e3e2e6;
+  --vd-inverse-on-surface: #2f3033;
+  --vd-inverse-primary: #455f87;
+
+  /* Dark-Adapted Severity & Pivot Surfaces */
+  --vd-severity-normal: #15803d;
+  --vd-severity-normal-container: #133620;
+  --vd-on-severity-normal-container: #dcfce7;
+  --vd-severity-moderate: #b45309;
+  --vd-severity-moderate-container: #3d2408;
+  --vd-on-severity-moderate-container: #fef3c7;
+  --vd-severity-high: #c2410c;
+  --vd-severity-high-container: #451c0b;
+  --vd-on-severity-high-container: #ffedd5;
+  --vd-severity-extreme: #b91c1c;
+  --vd-severity-extreme-container: #451215;
+  --vd-on-severity-extreme-container: #fee2e2;
+  --vd-pivot-accent: #adc8f5;
+  --vd-pivot-container: #1e3a5f;
+  --vd-on-pivot-container: #ebf1ff;
+}
+
+@theme inline {
+  /* Semantic Adaptive Colors */
+  --color-primary: var(--vd-primary);
+  --color-on-primary: var(--vd-on-primary);
+  --color-primary-container: var(--vd-primary-container);
+  --color-on-primary-container: var(--vd-on-primary-container);
+  --color-secondary: var(--vd-secondary);
+  --color-on-secondary: var(--vd-on-secondary);
+  --color-secondary-container: var(--vd-secondary-container);
+  --color-on-secondary-container: var(--vd-on-secondary-container);
+  --color-tertiary: var(--vd-tertiary);
+  --color-on-tertiary: var(--vd-on-tertiary);
+  --color-tertiary-container: var(--vd-tertiary-container);
+  --color-on-tertiary-container: var(--vd-on-tertiary-container);
+  --color-error: var(--vd-error);
+  --color-on-error: var(--vd-on-error);
+  --color-error-container: var(--vd-error-container);
+  --color-on-error-container: var(--vd-on-error-container);
+  --color-background: var(--vd-background);
+  --color-on-background: var(--vd-on-background);
+  --color-surface: var(--vd-surface);
+  --color-surface-dim: var(--vd-surface-dim);
+  --color-surface-bright: var(--vd-surface-bright);
+  --color-surface-container-lowest: var(--vd-surface-container-lowest);
+  --color-surface-container-low: var(--vd-surface-container-low);
+  --color-surface-container: var(--vd-surface-container);
+  --color-surface-container-high: var(--vd-surface-container-high);
+  --color-surface-container-highest: var(--vd-surface-container-highest);
+  --color-on-surface: var(--vd-on-surface);
+  --color-surface-variant: var(--vd-surface-variant);
+  --color-on-surface-variant: var(--vd-on-surface-variant);
+  --color-outline: var(--vd-outline);
+  --color-outline-variant: var(--vd-outline-variant);
+  --color-inverse-surface: var(--vd-inverse-surface);
+  --color-inverse-on-surface: var(--vd-inverse-on-surface);
+  --color-inverse-primary: var(--vd-inverse-primary);
+
+  --color-severity-normal: var(--vd-severity-normal);
+  --color-severity-normal-container: var(--vd-severity-normal-container);
+  --color-on-severity-normal-container: var(--vd-on-severity-normal-container);
+  --color-severity-moderate: var(--vd-severity-moderate);
+  --color-severity-moderate-container: var(--vd-severity-moderate-container);
+  --color-on-severity-moderate-container: var(--vd-on-severity-moderate-container);
+  --color-severity-high: var(--vd-severity-high);
+  --color-severity-high-container: var(--vd-severity-high-container);
+  --color-on-severity-high-container: var(--vd-on-severity-high-container);
+  --color-severity-extreme: var(--vd-severity-extreme);
+  --color-severity-extreme-container: var(--vd-severity-extreme-container);
+  --color-on-severity-extreme-container: var(--vd-on-severity-extreme-container);
+  --color-pivot-accent: var(--vd-pivot-accent);
+  --color-pivot-container: var(--vd-pivot-container);
+  --color-on-pivot-container: var(--vd-on-pivot-container);
+
+  /* Typography Families */
+  --font-display: "Mona Sans", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-headline: "Mona Sans", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-title: "Mona Sans", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-body: "Commissioner", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-label: "Commissioner", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-sans: "Commissioner", "Noto Sans Kannada", system-ui, sans-serif;
+  --font-mono: "Reddit Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Spacing Scale (4px / 8px Fluid Grid) */
+  --spacing-gutter-xs: 4px;
+  --spacing-gutter-sm: 8px;
+  --spacing-gutter-md: 12px;
+  --spacing-gutter-lg: 16px;
+  --spacing-gutter-xl: 24px;
+  --spacing-section: 32px;
+  --spacing-page-margin: 20px;
+
+  /* Shapes */
+  --radius-sm: 6px;
+  --radius-DEFAULT: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* Motion */
+  --duration-state-change: 120ms;
+  --duration-surface-enter: 240ms;
+  --duration-surface-exit: 160ms;
 }
 
 html,
 body {
-  font-family: var(--font-sans);
-  background-color: var(--cockpit-bg);
-  color: #f1f5f9;
+  font-family: var(--font-body);
+  background-color: var(--vd-surface);
+  color: var(--vd-on-surface);
   margin: 0;
   padding: 0;
   text-rendering: optimizeLegibility;
 }
 
-/* Subtle scientific radar/grid backdrop for the command cockpit */
-.forensic-grid-bg {
-  background-image:
-    radial-gradient(circle at 18% 0%, rgba(6, 182, 212, 0.08), transparent 42%),
-    radial-gradient(circle at 85% 12%, rgba(99, 102, 241, 0.07), transparent 38%),
-    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
-  background-size: 100% 100%, 100% 100%, 32px 32px, 32px 32px;
+/* ==========================================================================
+   VayuDrishti Typography Scale Utilities
+   ========================================================================== */
+
+.text-display-lg {
+  font-family: var(--font-display);
+  font-size: 36px;
+  line-height: 42px;
+  letter-spacing: -0.5px;
+  font-weight: 700;
+}
+
+.text-display-lg-mobile {
+  font-family: var(--font-display);
+  font-size: 28px;
+  line-height: 34px;
+  letter-spacing: -0.25px;
+  font-weight: 700;
+}
+
+.text-headline-lg {
+  font-family: var(--font-headline);
+  font-size: 24px;
+  line-height: 30px;
+  letter-spacing: -0.25px;
+  font-weight: 600;
+}
+
+.text-headline-md {
+  font-family: var(--font-headline);
+  font-size: 18px;
+  line-height: 24px;
+  letter-spacing: -0.15px;
+  font-weight: 600;
+}
+
+.text-title-md {
+  font-family: var(--font-title);
+  font-size: 15px;
+  line-height: 20px;
+  letter-spacing: 0px;
+  font-weight: 600;
+}
+
+.text-body-lg {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 23px;
+  letter-spacing: 0px;
+  font-weight: 400;
+}
+
+.text-body-md {
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 20px;
+  letter-spacing: 0px;
+  font-weight: 400;
+}
+
+.text-label-lg {
+  font-family: var(--font-label);
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0.1px;
+  font-weight: 600;
+}
+
+.text-label-sm {
+  font-family: var(--font-label);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0.2px;
+  font-weight: 600;
+}
+
+.text-mono-md {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 0px;
+  font-weight: 500;
+}
+
+.text-mono-sm {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  letter-spacing: 0px;
+  font-weight: 500;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Kannada script shaping helper */
 .font-kannada-safe {
-  font-family: 'Inter', 'Noto Sans Kannada', system-ui, sans-serif;
+  font-family: "Commissioner", "Noto Sans Kannada", system-ui, sans-serif;
   line-height: 1.65;
 }
 
-/* Custom subtle scrollbars for telemetry & trace streams */
+/* Material Symbols Outlined Alignment */
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  line-height: 1 !important;
+  box-sizing: content-box;
+  overflow: hidden;
+  white-space: nowrap;
+  direction: ltr;
+  vertical-align: middle;
+}
+
+/* Restrained Scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
 }
 
 ::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.7);
+  background: var(--vd-surface-container);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.65);
+  background: var(--vd-outline-variant);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(100, 116, 139, 0.9);
+  background: var(--vd-outline);
 }
 
 /* ==========================================================================
-   Kannada-Safe Print-to-PDF Specification (ARCHITECTURE.md Section 10.2, FR-RPT-05)
-   Ensures window.print() generates clean A4 English + Kannada PDFs with zero tofu
+   Kannada-Safe A4 Print-to-PDF Dossier Styles
    ========================================================================== */
 .print-only {
   display: none;
@@ -71,16 +366,25 @@ body {
     margin: 14mm 14mm 16mm 14mm;
   }
 
-  :root {
+  :root,
+  .dark {
     color-scheme: light;
+    --vd-surface: #ffffff;
+    --vd-surface-container-lowest: #ffffff;
+    --vd-surface-container-low: #f8fafc;
+    --vd-surface-container: #f1f5f9;
+    --vd-on-surface: #1a1c1e;
+    --vd-on-surface-variant: #43474e;
+    --vd-outline-variant: #cbd5e1;
+    --vd-primary: #022448;
   }
 
   html,
   body,
   #root {
     background: #ffffff !important;
-    color: #0f172a !important;
-    font-family: 'Inter', 'Noto Sans Kannada', system-ui, sans-serif !important;
+    color: #1a1c1e !important;
+    font-family: "Commissioner", "Noto Sans Kannada", system-ui, sans-serif !important;
     font-size: 10.5pt !important;
     line-height: 1.55 !important;
     width: 100% !important;
@@ -88,7 +392,6 @@ body {
     overflow: visible !important;
   }
 
-  /* Hide interactive map, toolbar chrome, action buttons, and non-dossier controls */
   .no-print,
   header.no-print,
   nav.no-print,
@@ -100,11 +403,6 @@ body {
     display: block !important;
   }
 
-  .forensic-grid-bg {
-    background: #ffffff !important;
-  }
-
-  /* Expand dossier & pivot trace cleanly across full A4 width */
   .print-dossier-layout {
     display: block !important;
     width: 100% !important;
@@ -115,7 +413,7 @@ body {
 
   .print-dossier,
   .print-dossier * {
-    color: #0f172a !important;
+    color: #1a1c1e !important;
     border-color: #cbd5e1 !important;
     box-shadow: none !important;
     text-shadow: none !important;
@@ -138,16 +436,15 @@ body {
     page-break-inside: avoid !important;
   }
 
-  /* Preserve clickable hrefs and render visible URLs for formal regulatory audit */
   a[href] {
-    color: #0369a1 !important;
+    color: #022448 !important;
     text-decoration: underline !important;
   }
 
   a.print-citation-link[href^="http"]::after {
     content: " [" attr(href) "]";
     font-size: 8.5pt !important;
-    color: #475569 !important;
+    color: #43474e !important;
     word-break: break-all !important;
     text-decoration: none !important;
   }

@@ -1,6 +1,6 @@
 /**
  * Canonical TypeScript interfaces mirroring backend/app/schemas.py
- * and SSE Event Protocol (docs/ARCHITECTURE.md Sections 8 & 9).
+ * and VayuDrishti REST + SSE contracts.
  */
 
 export type OperatingMode = 'live' | 'past_date' | 'strict_replay';
@@ -12,6 +12,9 @@ export type AnomalySeverity = 'moderate' | 'high' | 'extreme';
 export type SensorStatus = 'ok' | 'missing' | 'flatlined' | 'saturated' | 'suspect';
 export type ProvenanceTier = 'curated' | 'agent_inferred';
 export type SeasonId = 'winter_dry' | 'summer_premonsoon' | 'monsoon' | 'postmonsoon_festive';
+
+export type VayuViewStage = 'map' | 'investigation' | 'brief';
+export type ThemeMode = 'light' | 'dark';
 
 export type HypothesisId =
   | 'sensor_fault'
@@ -58,43 +61,43 @@ export const HYPOTHESIS_ORDER: HypothesisId[] = [
   'localized_upwind_source',
   'regional_or_festival_plume',
   'humidity_inversion_artifact',
-  'sensor_fault',
   'routine_diurnal_traffic',
+  'sensor_fault',
 ];
 
 export const HYPOTHESIS_META: Record<
   HypothesisId,
   { label: string; shortLabel: string; signature: string }
 > = {
-  sensor_fault: {
-    label: 'Measurement / Sensor Fault',
-    shortLabel: 'Sensor Fault',
-    signature:
-      'Flatlined streak (>=4h), PM2.5 > PM10 impossibility, saturation (>=995 ug/m3), or isolated jump with flat gases.',
-  },
-  humidity_inversion_artifact: {
-    label: 'Humidity Artifact / Stagnant Inversion',
-    shortLabel: 'Humidity / Inversion',
-    signature:
-      'RH >= 90% mist/fog hygroscopic optical scatter and/or shallow BLH < 250 m calm stagnation without gas surge.',
-  },
   localized_upwind_source: {
-    label: 'Localized Upwind Emission Event',
-    shortLabel: 'Localized Upwind Source',
+    label: 'Local Factory, Waste Burning, or Dust Upwind',
+    shortLabel: 'Local Source Upwind',
     signature:
-      'Valid sensor physics while nearby/upwind urban stations (<15 km) remain normal; localized industrial or ward corridor.',
+      'Nearby monitors stay normal while smoke or dust blows in from a local upwind corridor.',
   },
   regional_or_festival_plume: {
-    label: 'City-Wide / Regional or Festival Plume',
-    shortLabel: 'Regional / Festival Plume',
+    label: 'City-Wide Smoke & Regional Plume',
+    shortLabel: 'City-Wide Smoke',
     signature:
-      'Synchronous or wind-lagged multi-station surge across urban cluster (e.g., Deepavali crackers, crop smoke, broad smog).',
+      'Multiple neighboring monitors across the city rise together under broad smoke or festival emissions.',
+  },
+  humidity_inversion_artifact: {
+    label: 'Morning Fog, Mist, or Trapped Air',
+    shortLabel: 'Morning Fog / Trapped Air',
+    signature:
+      'High humidity mist or a shallow overnight inversion layer without fresh fuel-burning gas spikes.',
   },
   routine_diurnal_traffic: {
-    label: 'Routine Diurnal / Seasonal Traffic Pattern',
-    shortLabel: 'Routine Diurnal Traffic',
+    label: 'Routine Rush-Hour Traffic',
+    shortLabel: 'Rush-Hour Traffic',
     signature:
-      'Near historical rush-hour/seasonal baseline envelope (z < 2.2) with typical commuter NO2/CO co-movement.',
+      'Matches typical morning and evening commuter traffic levels for this road corridor and season.',
+  },
+  sensor_fault: {
+    label: 'Broken or Drifting Sensor',
+    shortLabel: 'Broken Sensor',
+    signature:
+      'Stuck flatline readings, impossible PM2.5 > PM10 physics, saturation cap, or isolated hardware glitch.',
   },
 };
 
@@ -129,7 +132,7 @@ export const AUTHORITY_META: Record<
 };
 
 // ============================================================================
-// Section 8.1: Shared Domain Schemas
+// Shared Domain & VayuDrishti Dossier Schemas
 // ============================================================================
 
 export interface CitationItem {
@@ -210,6 +213,9 @@ export interface MeasurementSummary {
   z_score?: number | null;
   rh_pct?: number | null;
   blh_m?: number | null;
+  peak_pm25?: number | null;
+  pm25_at_anchor?: number | null;
+  pm10_at_anchor?: number | null;
   [key: string]: unknown;
 }
 
@@ -240,6 +246,31 @@ export interface PrecedentEpisodeItem {
   updated_at: string;
 }
 
+export interface HypothesisCheckpointSnapshot {
+  step_index: number;
+  checkpoint_id: string;
+  short_label: string;
+  probabilities: Record<HypothesisId, number>;
+  deltas_pct: Record<HypothesisId, number>;
+  pivot_triggered: boolean;
+}
+
+export interface StructuredThoughtStep {
+  step_number: number;
+  question: string;
+  checked_summary: string;
+  probability_update: string;
+  citation_ids: string[];
+  phase: ResearchPhase;
+}
+
+export interface BaselineCurvePoint {
+  ts: string;
+  label_ist: string;
+  actual_pm25: number | null;
+  baseline_pm25: number | null;
+}
+
 export interface InvestigationDossier {
   headline_conclusion: string;
   executive_summary_markdown: string;
@@ -254,10 +285,13 @@ export interface InvestigationDossier {
   unresolved_questions: string[];
   tool_warnings: string[];
   authority_recommendation: AuthorityRecommendation;
+  checkpoint_history?: HypothesisCheckpointSnapshot[];
+  thought_steps?: StructuredThoughtStep[];
+  baseline_curve?: BaselineCurvePoint[];
 }
 
 // ============================================================================
-// Section 8.2: Exact REST Endpoint Schemas
+// REST Endpoint Schemas
 // ============================================================================
 
 export interface PublicConfigResponse {
@@ -312,6 +346,54 @@ export interface StationListResponse {
   languages: string[];
   as_of_ts: string | null;
   stations: StationListItem[];
+}
+
+export interface StationInspectorResponse {
+  station_id: string;
+  name: string;
+  city: string;
+  district: string;
+  zone_type: ZoneType;
+  tier: StationTier;
+  authority: string;
+  latest_ts: string | null;
+  pm25: number | null;
+  pm10: number | null;
+  no2: number | null;
+  so2: number | null;
+  co: number | null;
+  o3: number | null;
+  wind_speed_ms: number | null;
+  wind_dir_deg: number | null;
+  wind_cardinal: string | null;
+  wind_display: string;
+  rh_pct: number | null;
+  blh_m: number | null;
+  sensor_status: SensorStatus | string;
+  severity: SeverityLevel;
+  active_anomaly_id: string | null;
+  is_no_recent_data: boolean;
+  precedents: PrecedentEpisodeItem[];
+}
+
+export interface DayRibbonHourSlot {
+  hour_ist: number;
+  label_ist: string;
+  anchor_ts: string;
+  pm25: number | null;
+  baseline_pm25: number | null;
+  severity: SeverityLevel;
+  has_spike: boolean;
+  is_locked_future: boolean;
+}
+
+export interface StationDayRibbonResponse {
+  station_id: string;
+  date: string;
+  min_date: string | null;
+  max_date: string | null;
+  hours: DayRibbonHourSlot[];
+  notable_anomalies: AnomalyItem[];
 }
 
 export interface HistorySpanSummary {
@@ -392,7 +474,7 @@ export interface CreateInvestigationRequest {
   anomaly_id?: string | null;
   pollutant?: PollutantId;
   operating_mode: OperatingMode;
-  anchor_ts: string;
+  anchor_ts?: string | null;
   window_start_ts?: string | null;
   window_end_ts?: string | null;
 }
@@ -420,8 +502,18 @@ export interface PinInvestigationResponse {
   updated_at: string;
 }
 
+export interface HandoffNoteRequest {
+  handoff_note: string;
+}
+
+export interface HandoffNoteResponse {
+  investigation_id: string;
+  handoff_note: string;
+  dispatched_at: string;
+}
+
 // ============================================================================
-// Section 9: Exact SSE Event Payloads & Envelopes
+// SSE Event Payloads & Envelopes
 // ============================================================================
 
 export type SSEEventType =
@@ -536,11 +628,9 @@ export interface InvestigationDetailResponse {
   error_message: string | null;
   created_at: string;
   completed_at: string | null;
+  handoff_note?: string | null;
+  handoff_dispatched_at?: string | null;
 }
-
-// ============================================================================
-// Evaluator Golden Scenario Preset Contract (Section 10.1 & 11.1, EX-07)
-// ============================================================================
 
 export interface GoldenScenarioPreset {
   id: string;
