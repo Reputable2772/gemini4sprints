@@ -24,6 +24,7 @@ import SituationalMapView, {
   bearingDegrees,
   buildUpwindSectorPolygon,
   formatWindDisplay,
+  GoogleMapsErrorBoundary,
   haversineDistanceKm,
 } from '../components/SituationalMapView';
 import TopBar from '../components/TopBar';
@@ -906,5 +907,12 @@ describe('VayuDrishti 3-Stage Progressive UI & Zero-Fallback Contracts', () => {
     const appHtml = renderToStaticMarkup(<App />);
     expect(appHtml).toContain('VayuDrishti');
     expect(appHtml).toContain('Loading Sensor Network &amp; Map');
+
+    const boundaryFallbackHtml = renderToStaticMarkup(
+      <GoogleMapsErrorBoundary fallback={<div data-testid="maps-boundary-fallback">Map Error</div>}>
+        <div>Map Ready</div>
+      </GoogleMapsErrorBoundary>,
+    );
+    expect(boundaryFallbackHtml).toContain('Map Ready');
   });
 });

@@ -1,11 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  APILoadingStatus,
   APIProvider,
   AdvancedMarker,
   ColorScheme,
   Map as GoogleMap,
   Polygon,
   Polyline,
+  useApiLoadingStatus,
   useMap,
 } from '@vis.gl/react-google-maps';
 import type {
@@ -349,6 +351,65 @@ const MapCameraController: React.FC<{ request: CameraRequest | null }> = ({ requ
   return null;
 };
 
+interface GoogleMapsErrorBoundaryProps {
+  fallback: React.ReactNode;
+  onError?: (error: Error) => void;
+  children: React.ReactNode;
+}
+
+interface GoogleMapsErrorBoundaryState {
+  hasError: boolean;
+}
+
+export class GoogleMapsErrorBoundary extends React.Component<
+  GoogleMapsErrorBoundaryProps,
+  GoogleMapsErrorBoundaryState
+> {
+  public constructor(props: GoogleMapsErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  public static getDerivedStateFromError(): GoogleMapsErrorBoundaryState {
+    return { hasError: true };
+  }
+
+  public override componentDidCatch(error: Error): void {
+    this.props.onError?.(error);
+  }
+
+  public override render(): React.ReactNode {
+    if (this.state.hasError) {
+      return this.props.fallback;
+    }
+    return this.props.children;
+  }
+}
+
+const GoogleMapsApiStatusGuard: React.FC<{
+  onAuthOrLoadFailure: (reason: string) => void;
+  children: React.ReactNode;
+}> = ({ onAuthOrLoadFailure, children }) => {
+  const status = useApiLoadingStatus();
+  const failed =
+    status === APILoadingStatus.AUTH_FAILURE || status === APILoadingStatus.FAILED;
+
+  useEffect(() => {
+    if (status === APILoadingStatus.AUTH_FAILURE) {
+      onAuthOrLoadFailure(
+        'Google Maps JavaScript API rejected the API key for this referrer URL.',
+      );
+    } else if (status === APILoadingStatus.FAILED) {
+      onAuthOrLoadFailure('Google Maps JavaScript API failed to load.');
+    }
+  }, [status, onAuthOrLoadFailure]);
+
+  if (failed) {
+    return null;
+  }
+  return <>{children}</>;
+};
+
 export interface SituationalMapViewProps {
   stations: StationListItem[];
   regionDisplayName?: string;
@@ -398,8 +459,38 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
   const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
   const [hoveredStationId, setHoveredStationId] = useState<string | null>(null);
   const [precedentsOpen, setPrecedentsOpen] = useState<boolean>(true);
+  const [mapsAuthError, setMapsAuthError] = useState<string | null>(null);
 
   const trimmedMapsKey = googleMapsApiKey.trim();
+
+  // Reset Maps runtime/auth error when API key changes
+  useEffect(() => {
+    setMapsAuthError(null);
+  }, [trimmedMapsKey]);
+
+  // Listen for global `window.gm_authFailure` fired by Google Maps JS API on RefererNotAllowedMapError
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const win = window as Window & { gm_authFailure?: () => void };
+    const previousHandler = win.gm_authFailure;
+    win.gm_authFailure = () => {
+      setMapsAuthError(
+        'Google Maps JavaScript API authorization failed for this URL (check allowed HTTP referrers).',
+      );
+      previousHandler?.();
+    };
+    return () => {
+      win.gm_authFailure = previousHandler;
+    };
+  }, []);
+
+  const stationPositions = useMemo(() => {
+    const map = new Map<string, { lat: number; lng: number }>();
+    for (const st of stations) {
+      map.set(st.station_id, { lat: st.lat, lng: st.lon });
+    }
+    return map;
+  }, [stations]);
 
   const selectedStation = useMemo(
     () => (selectedStationId ? stations.find((s) => s.station_id === selectedStationId) ?? null : null),
@@ -503,6 +594,53 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
   const isInitialLoading = (!publicConfigSettled || isLoadingNetwork) && stations.length === 0;
   const missingMapsKey = publicConfigSettled && !trimmedMapsKey;
   const hasFatalStationError = Boolean(networkError) && stations.length === 0;
+  const hasMapsRuntimeFailure = Boolean(mapsAuthError);
+
+  const handleRetryMapAndNetwork = () => {
+    setMapsAuthError(null);
+    onRetryNetwork();
+  };
+
+  const renderHonestMapErrorCard = (overrideMessage?: string) => (
+    <div
+      data-testid="map-honest-error-state"
+      role="alert"
+      className="flex h-full w-full flex-col items-center justify-center gap-gutter-md px-gutter-xl text-center"
+    >
+      <div className="flex h-11 w-11 items-center justify-center rounded-full bg-error-container text-on-error-container">
+        <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
+          {hasFatalStationError ? 'cloud_off' : 'map'}
+        </span>
+      </div>
+      <div className="max-w-md">
+        <h2 className="font-headline text-headline-md text-on-surface">
+          {hasFatalStationError
+            ? 'Unable to Reach Sensor Network API'
+            : hasMapsRuntimeFailure || overrideMessage
+              ? 'Google Maps Authorization or Load Error'
+              : 'Google Maps API Key Not Configured'}
+        </h2>
+        <p className="mt-1 font-body text-body-md text-on-surface-variant">
+          {hasFatalStationError
+            ? networkError
+            : overrideMessage ||
+              mapsAuthError ||
+              'VayuDrishti requires a live Google Maps JavaScript API key from /api/public-config to render spatial monitors.'}
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={handleRetryMapAndNetwork}
+        data-testid="map-retry-btn"
+        className="inline-flex items-center gap-gutter-xs rounded-sm bg-primary px-gutter-lg py-gutter-sm font-label text-label-lg text-on-primary transition-colors duration-state-change hover:bg-primary-container"
+      >
+        <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
+          refresh
+        </span>
+        <span>Retry</span>
+      </button>
+    </div>
+  );
 
   // Resolve Inspector display fields (preferring `/inspector`, with live station list row while loading)
   const displayName = inspector
@@ -679,159 +817,149 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
                   </p>
                 </div>
               </div>
-            ) : hasFatalStationError || missingMapsKey ? (
-              <div
-                data-testid="map-honest-error-state"
-                role="alert"
-                className="flex h-full w-full flex-col items-center justify-center gap-gutter-md px-gutter-xl text-center"
-              >
-                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-error-container text-on-error-container">
-                  <span className="material-symbols-outlined text-[22px]" aria-hidden="true">
-                    {missingMapsKey ? 'map' : 'cloud_off'}
-                  </span>
-                </div>
-                <div className="max-w-md">
-                  <h2 className="font-headline text-headline-md text-on-surface">
-                    {hasFatalStationError
-                      ? 'Unable to Reach Sensor Network API'
-                      : 'Google Maps API Key Not Configured'}
-                  </h2>
-                  <p className="mt-1 font-body text-body-md text-on-surface-variant">
-                    {hasFatalStationError
-                      ? networkError
-                      : 'VayuDrishti requires a live Google Maps JavaScript API key from /api/public-config to render spatial monitors.'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={onRetryNetwork}
-                  data-testid="map-retry-btn"
-                  className="inline-flex items-center gap-gutter-xs rounded-sm bg-primary px-gutter-lg py-gutter-sm font-label text-label-lg text-on-primary transition-colors duration-state-change hover:bg-primary-container"
-                >
-                  <span className="material-symbols-outlined text-[18px]" aria-hidden="true">
-                    refresh
-                  </span>
-                  <span>Retry</span>
-                </button>
-              </div>
+            ) : hasFatalStationError || missingMapsKey || hasMapsRuntimeFailure ? (
+              renderHonestMapErrorCard()
             ) : (
               <div data-testid="vayudrishti-google-map" className="h-full w-full">
-                <APIProvider apiKey={trimmedMapsKey}>
-                  <GoogleMap
-                    defaultCenter={{
-                      lat: selectedStation?.lat ?? defaultCenter.lat,
-                      lng: selectedStation?.lon ?? defaultCenter.lon,
-                    }}
-                    defaultZoom={selectedStation ? 10 : defaultCenter.zoom}
-                    mapId="DEMO_MAP_ID"
-                    colorScheme={theme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
-                    gestureHandling="greedy"
-                    disableDefaultUI={false}
-                    mapTypeControl={false}
-                    streetViewControl={false}
-                    fullscreenControl={false}
-                    className="h-full w-full"
+                <GoogleMapsErrorBoundary
+                  key={trimmedMapsKey}
+                  fallback={renderHonestMapErrorCard(
+                    'Google Maps encountered a rendering error while updating map markers.',
+                  )}
+                  onError={(err) => setMapsAuthError(err.message)}
+                >
+                  <APIProvider
+                    apiKey={trimmedMapsKey}
+                    onError={(err) =>
+                      setMapsAuthError(
+                        err instanceof Error
+                          ? err.message
+                          : 'Google Maps JavaScript API failed to initialize.',
+                      )
+                    }
                   >
-                    <MapCameraController request={cameraRequest} />
+                    <GoogleMapsApiStatusGuard onAuthOrLoadFailure={setMapsAuthError}>
+                      <GoogleMap
+                        defaultCenter={{
+                          lat: selectedStation?.lat ?? defaultCenter.lat,
+                          lng: selectedStation?.lon ?? defaultCenter.lon,
+                        }}
+                        defaultZoom={selectedStation ? 10 : defaultCenter.zoom}
+                        mapId="DEMO_MAP_ID"
+                        colorScheme={theme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
+                        gestureHandling="greedy"
+                        disableDefaultUI={false}
+                        mapTypeControl={false}
+                        streetViewControl={false}
+                        fullscreenControl={false}
+                        className="h-full w-full"
+                      >
+                        <MapCameraController request={cameraRequest} />
 
-                    {/* Upwind Wind-From Sector Cone Polygon (±45° out to 15 km) */}
-                    {upwindConePath && (
-                      <Polygon
-                        paths={upwindConePath}
-                        strokeColor={theme === 'dark' ? '#ADC8F5' : '#1E3A5F'}
-                        strokeOpacity={0.85}
-                        strokeWeight={1.8}
-                        fillColor={theme === 'dark' ? '#ADC8F5' : '#1E3A5F'}
-                        fillOpacity={0.14}
-                      />
-                    )}
-
-                    {/* Neighbor Comparison Lines */}
-                    {selectedStation &&
-                      activeNeighbors.map((neighbor) => {
-                        const stroke = relationshipStrokeColor(neighbor.spike_relationship);
-                        return (
-                          <Polyline
-                            key={`neighbor-line-${neighbor.station_id}`}
-                            path={[
-                              { lat: selectedStation.lat, lng: selectedStation.lon },
-                              { lat: neighbor.lat, lng: neighbor.lon },
-                            ]}
-                            strokeColor={stroke.color}
-                            strokeOpacity={stroke.opacity}
-                            strokeWeight={neighbor.sector_alignment === 'upwind' ? 3.0 : 1.8}
+                        {/* Upwind Wind-From Sector Cone Polygon (±45° out to 15 km) */}
+                        {upwindConePath && (
+                          <Polygon
+                            paths={upwindConePath}
+                            strokeColor={theme === 'dark' ? '#ADC8F5' : '#1E3A5F'}
+                            strokeOpacity={0.85}
+                            strokeWeight={1.8}
+                            fillColor={theme === 'dark' ? '#ADC8F5' : '#1E3A5F'}
+                            fillOpacity={0.14}
                           />
-                        );
-                      })}
+                        )}
 
-                    {/* Government Sensor Markers */}
-                    {visibleStations.map((st) => {
-                      const noData = isStationNoData(st);
-                      const spike = isStationSpike(st);
-                      const isSelected = st.station_id === selectedStationId;
-                      const palette = markerPalette(st.severity, noData, theme);
-                      const diameter = isSelected ? 22 : spike ? 18 : 14;
-
-                      return (
-                        <AdvancedMarker
-                          key={st.station_id}
-                          position={{ lat: st.lat, lng: st.lon }}
-                          title={
-                            noData
-                              ? `${st.name}, ${st.city} · No recent data`
-                              : `${st.name}, ${st.city} · PM2.5 ${Math.round(st.latest_pm25 ?? 0)} µg/m³`
-                          }
-                          onClick={() => onSelectStation(st.station_id)}
-                        >
-                          <div
-                            onMouseEnter={() => setHoveredStationId(st.station_id)}
-                            onMouseLeave={() =>
-                              setHoveredStationId((curr) =>
-                                curr === st.station_id ? null : curr,
-                              )
-                            }
-                            className="group relative flex cursor-pointer items-center"
-                          >
-                            {/* Halo Ring */}
-                            <div
-                              className="flex items-center justify-center rounded-full transition-transform duration-state-change group-hover:scale-110"
-                              style={{
-                                width: diameter + 14,
-                                height: diameter + 14,
-                                backgroundColor: palette.halo,
-                              }}
-                            >
-                              {/* Core Sensor Circle */}
-                              <div
-                                className={`rounded-full ${
-                                  isSelected ? 'ring-2 ring-primary' : ''
-                                }`}
-                                style={{
-                                  width: diameter,
-                                  height: diameter,
-                                  backgroundColor: palette.fill,
-                                  border: palette.dashed
-                                    ? `2px dashed ${palette.stroke}`
-                                    : `2px solid ${palette.stroke}`,
-                                }}
+                        {/* Neighbor Comparison Lines */}
+                        {selectedStation &&
+                          activeNeighbors.map((neighbor) => {
+                            const stroke = relationshipStrokeColor(neighbor.spike_relationship);
+                            return (
+                              <Polyline
+                                key={`neighbor-line-${neighbor.station_id}`}
+                                path={[
+                                  { lat: selectedStation.lat, lng: selectedStation.lon },
+                                  { lat: neighbor.lat, lng: neighbor.lon },
+                                ]}
+                                strokeColor={stroke.color}
+                                strokeOpacity={stroke.opacity}
+                                strokeWeight={neighbor.sector_alignment === 'upwind' ? 3.0 : 1.8}
                               />
-                            </div>
+                            );
+                          })}
 
-                            {/* Floating Callout Pill on Active Spikes & Selected Station */}
-                            {(isSelected || (spike && visibleStations.length <= 45)) && (
-                              <div className="ml-1 whitespace-nowrap rounded-sm border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label text-[11px] font-semibold text-on-surface shadow-sm">
-                                {st.name}
-                                {!noData && st.latest_pm25 !== null
-                                  ? ` · ${Math.round(st.latest_pm25)} µg/m³`
-                                  : ' · No data'}
+                        {/* Government Sensor Markers */}
+                        {visibleStations.map((st) => {
+                          const noData = isStationNoData(st);
+                          const spike = isStationSpike(st);
+                          const isSelected = st.station_id === selectedStationId;
+                          const palette = markerPalette(st.severity, noData, theme);
+                          const diameter = isSelected ? 22 : spike ? 18 : 14;
+                          const pos = stationPositions.get(st.station_id) ?? {
+                            lat: st.lat,
+                            lng: st.lon,
+                          };
+
+                          return (
+                            <AdvancedMarker
+                              key={st.station_id}
+                              position={pos}
+                              title={
+                                noData
+                                  ? `${st.name}, ${st.city} · No recent data`
+                                  : `${st.name}, ${st.city} · PM2.5 ${Math.round(st.latest_pm25 ?? 0)} µg/m³`
+                              }
+                              onClick={() => onSelectStation(st.station_id)}
+                            >
+                              <div
+                                onMouseEnter={() => setHoveredStationId(st.station_id)}
+                                onMouseLeave={() =>
+                                  setHoveredStationId((curr) =>
+                                    curr === st.station_id ? null : curr,
+                                  )
+                                }
+                                className="group relative flex cursor-pointer items-center"
+                              >
+                                {/* Halo Ring */}
+                                <div
+                                  className="flex items-center justify-center rounded-full transition-transform duration-state-change group-hover:scale-110"
+                                  style={{
+                                    width: diameter + 14,
+                                    height: diameter + 14,
+                                    backgroundColor: palette.halo,
+                                  }}
+                                >
+                                  {/* Core Sensor Circle */}
+                                  <div
+                                    className={`rounded-full ${
+                                      isSelected ? 'ring-2 ring-primary' : ''
+                                    }`}
+                                    style={{
+                                      width: diameter,
+                                      height: diameter,
+                                      backgroundColor: palette.fill,
+                                      border: palette.dashed
+                                        ? `2px dashed ${palette.stroke}`
+                                        : `2px solid ${palette.stroke}`,
+                                    }}
+                                  />
+                                </div>
+
+                                {/* Floating Callout Pill on Active Spikes & Selected Station */}
+                                {(isSelected || (spike && visibleStations.length <= 45)) && (
+                                  <div className="ml-1 whitespace-nowrap rounded-sm border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label text-[11px] font-semibold text-on-surface shadow-sm">
+                                    {st.name}
+                                    {!noData && st.latest_pm25 !== null
+                                      ? ` · ${Math.round(st.latest_pm25)} µg/m³`
+                                      : ' · No data'}
+                                  </div>
+                                )}
                               </div>
-                            )}
-                          </div>
-                        </AdvancedMarker>
-                      );
-                    })}
-                  </GoogleMap>
-                </APIProvider>
+                            </AdvancedMarker>
+                          );
+                        })}
+                      </GoogleMap>
+                    </GoogleMapsApiStatusGuard>
+                  </APIProvider>
+                </GoogleMapsErrorBoundary>
               </div>
             )}
           </div>
