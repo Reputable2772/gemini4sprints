@@ -109,6 +109,30 @@ def _angular_diff_deg(a: float, b: float) -> float:
     return 360.0 - diff if diff > 180.0 else diff
 
 
+def _filter_citations_by_cutoff(
+    citations: list[dict[str, Any]],
+    cutoff: datetime,
+    *,
+    strict_before: bool = False,
+) -> list[dict[str, Any]]:
+    """Keep only citations whose `published_at` is valid and `< cutoff` (or `<= cutoff`)."""
+    kept: list[dict[str, Any]] = []
+    for c in citations:
+        raw_pub = c.get("published_at")
+        if not raw_pub or not str(raw_pub).strip():
+            continue
+        try:
+            pub_dt = parse_utc_ts(str(raw_pub))
+        except (TypeError, ValueError):
+            continue
+        if strict_before and pub_dt >= cutoff:
+            continue
+        if not strict_before and pub_dt > cutoff:
+            continue
+        kept.append(c)
+    return kept
+
+
 class SQLiteRepo:
     """Thread-safe SQLite repository in WAL mode for `data/casebook.db`."""
 
@@ -562,6 +586,8 @@ class SQLiteRepo:
         self,
         precedent_id: str,
         max_ts: datetime | str | None = None,
+        *,
+        strict_before: bool = False,
     ) -> dict[str, Any] | None:
         cutoff = parse_utc_ts(max_ts) if max_ts is not None else None
         with self._lock:
@@ -574,8 +600,17 @@ class SQLiteRepo:
                 if row is None:
                     return None
                 parsed = self._row_to_precedent_dict(row)
-                if cutoff is not None and parse_utc_ts(parsed["episode_ts"]) > cutoff:
-                    return None
+                if cutoff is not None:
+                    ep_dt = parse_utc_ts(parsed["episode_ts"])
+                    if strict_before and ep_dt >= cutoff:
+                        return None
+                    if not strict_before and ep_dt > cutoff:
+                        return None
+                    parsed["citations"] = _filter_citations_by_cutoff(
+                        parsed["citations"],
+                        cutoff,
+                        strict_before=strict_before,
+                    )
                 return parsed
             finally:
                 self._close_if_file(conn)
@@ -630,6 +665,11 @@ class SQLiteRepo:
                     continue
                 if not strict_before and ep_dt > cutoff:
                     continue
+                item["citations"] = _filter_citations_by_cutoff(
+                    item["citations"],
+                    cutoff,
+                    strict_before=strict_before,
+                )
             items.append(item)
             if len(items) >= max(1, int(limit)):
                 break

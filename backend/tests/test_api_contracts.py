@@ -188,7 +188,26 @@ def _seed_test_environment(tmp_path: Path) -> tuple[Settings, RegionRegistry, Du
             "approximate_cause_title": "Approximate Cause: Peenya Nocturnal Industrial Boiler Episode",
             "approximate_cause_summary": "Corroborated via KSPCB inspection notice.",
             "dominant_hypothesis": "localized_upwind_source",
-            "citations": [],
+            "citations": [
+                {
+                    "citation_id": "CP1",
+                    "source_type": "telemetry",
+                    "title": "Peenya CAAQMS Snapshot (At Episode T)",
+                    "url": "#telemetry-peenya-20241114T0200Z",
+                    "published_at": "2024-11-14T02:00:00Z",
+                    "language": "en",
+                    "snippet": "PM2.5=235.0 ug/m3 at 02:00Z.",
+                },
+                {
+                    "citation_id": "CP2",
+                    "source_type": "civic_notice",
+                    "title": "Post-Episode KSPCB Inspection Follow-Up (Next Day)",
+                    "url": "https://example.org/kspcb-followup-20241115",
+                    "published_at": "2024-11-15T08:00:00Z",
+                    "language": "en",
+                    "snippet": "Next-day inspection report published after 2024-11-14T02:00:00Z.",
+                },
+            ],
             "provenance_tier": "curated",
             "updated_at": "2025-01-01T00:00:00Z",
         }
@@ -536,7 +555,7 @@ async def test_health_stations_timeseries_anomalies_and_strict_replay_clamping(
         assert anoms[0]["peak_value"] == 248.4  # Recomputed <= T, NOT 380.0 from T+12h!
         assert anoms[0]["demo_scenario_label"] is not None
 
-        # 5. GET /api/precedents blocks episode_ts > T in strict_replay (AC-05)
+        # 5. GET /api/precedents blocks episode_ts > T AND strips > T embedded citations in strict_replay (AC-05)
         r_prec = await client.get(
             "/api/precedents",
             params={"mode": "strict_replay", "as_of_ts": cutoff_iso},
@@ -544,6 +563,21 @@ async def test_health_stations_timeseries_anomalies_and_strict_replay_clamping(
         assert r_prec.status_code == 200
         precs = r_prec.json()["precedents"]
         assert [p["precedent_id"] for p in precs] == ["prec_past_curated_2024"]
+        assert [c["citation_id"] for c in precs[0]["citations"]] == ["CP1", "CP2"]
+
+        # Replay pinned right at 2024-11-14T02:00:00Z must strip the next-day CP2 citation (> T)!
+        r_prec_2024_replay = await client.get(
+            "/api/precedents",
+            params={"mode": "strict_replay", "as_of_ts": "2024-11-14T02:00:00Z"},
+        )
+        assert r_prec_2024_replay.status_code == 200
+        precs_2024 = r_prec_2024_replay.json()["precedents"]
+        assert [p["precedent_id"] for p in precs_2024] == ["prec_past_curated_2024"]
+        assert [c["citation_id"] for c in precs_2024[0]["citations"]] == ["CP1"]
+        assert all(
+            c["published_at"] <= "2024-11-14T02:00:00Z"
+            for c in precs_2024[0]["citations"]
+        )
 
 
 @pytest.mark.asyncio
