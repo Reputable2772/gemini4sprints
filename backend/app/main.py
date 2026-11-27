@@ -12,7 +12,7 @@ import sys
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -24,10 +24,12 @@ from sse_starlette.sse import EventSourceResponse
 
 from app.config import Settings, get_settings
 from app.db import DuckDBRepo, RegionRegistry, SQLiteRepo
+from app.db.duckdb_repo import classify_pm25_severity
 from app.detection import analyze_spatial_context, evaluate_measurement_sanity
 from app.export import render_investigation_markdown
 from app.schemas import (
     HYPOTHESIS_LABELS,
+    IST_TZ,
     AnomalyItem,
     AnomalyListResponse,
     AnomalySeverity,
@@ -35,7 +37,10 @@ from app.schemas import (
     CitationItem,
     CreateInvestigationRequest,
     CreateInvestigationResponse,
+    DayRibbonHourSlot,
     DossierReadyPayload,
+    HandoffNoteRequest,
+    HandoffNoteResponse,
     HealthResponse,
     HypothesisEvaluation,
     HypothesisId,
@@ -50,12 +55,16 @@ from app.schemas import (
     PublicConfigResponse,
     RunErrorPayload,
     RunStartedPayload,
+    SeverityLevel,
     SSEEventEnvelope,
+    StationDayRibbonResponse,
+    StationInspectorResponse,
     StationListResponse,
     StationSummaryItem,
     StationTimeseriesResponse,
     TelemetryPoint,
     format_utc_ts,
+    format_wind_display,
     infer_karnataka_season,
     now_utc,
     now_utc_iso,
@@ -704,6 +713,329 @@ def create_app(
         )
 
     # ------------------------------------------------------------------
+    # 3b. GET /api/stations/{station_id}/inspector
+    # ------------------------------------------------------------------
+
+    @app.get(
+        "/api/stations/{station_id}/inspector",
+        response_model=StationInspectorResponse,
+    )
+    async def get_station_inspector(
+        station_id: str,
+        mode: Annotated[OperatingMode, Query()] = "live",
+        as_of_ts: Annotated[str | None, Query()] = None,
+        region_id: Annotated[str, Query()] = "karnataka",
+    ) -> StationInspectorResponse:
+        try:
+            region = reg.get_region(region_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        station_map = {s.station_id: s for s in region.stations}
+        station = station_map.get(station_id)
+        if station is None:
+            raise HTTPException(
+                status_code=404, detail=f"Unknown station_id '{station_id}'"
+            )
+
+        effective_dt = (
+            parse_utc_ts(as_of_ts)
+            if as_of_ts is not None
+            else (duck.get_latest_timestamp() or now_utc())
+        )
+        effective_iso = format_utc_ts(effective_dt)
+
+        snap = duck.get_station_inspector_snapshot(
+            station_id=station_id,
+            max_ts=effective_dt,
+        )
+        if snap is None:
+            is_no_recent_data = True
+            wind_card, wind_disp = None, "No Data"
+            sensor_status = "missing"
+            severity: SeverityLevel = "normal"
+            latest_ts_val: str | None = None
+        else:
+            latest_ts_val = str(snap["latest_ts"])
+            latest_dt = parse_utc_ts(latest_ts_val)
+            sensor_status = str(snap.get("sensor_status") or "missing")
+            has_reading = snap.get("pm25") is not None or snap.get("pm10") is not None
+            is_stale = (effective_dt - latest_dt) > timedelta(hours=6)
+            is_no_recent_data = bool(
+                sensor_status == "missing" or not has_reading or is_stale
+            )
+            wind_card, wind_disp = format_wind_display(
+                snap.get("wind_speed_ms"),
+                snap.get("wind_dir_deg"),
+            )
+            severity = snap.get("severity", "normal")
+
+        prec_cutoff = effective_dt if mode == "strict_replay" else None
+        raw_precs = sql.search_similar_precedents(
+            region_id=region_id,
+            station_id=station_id,
+            zone_type=station.zone_type,
+            pm25_pm10_ratio=snap.get("pm25_pm10_ratio") if snap else None,
+            season=infer_karnataka_season(effective_dt),
+            hour_of_day=effective_dt.hour,
+            rh_pct=snap.get("rh_pct") if snap else None,
+            wind_dir_deg=snap.get("wind_dir_deg") if snap else None,
+            max_ts=prec_cutoff,
+            top_k=3,
+        )
+        precedent_items = [
+            PrecedentEpisodeItem.model_validate(
+                {
+                    **p,
+                    "station_name": (
+                        station_map[p["station_id"]].name
+                        if p["station_id"] in station_map
+                        else p.get("station_name", "")
+                    ),
+                    "city": (
+                        station_map[p["station_id"]].city
+                        if p["station_id"] in station_map
+                        else p.get("city", "")
+                    ),
+                }
+            )
+            for p in raw_precs
+        ]
+
+        return StationInspectorResponse(
+            station_id=station.station_id,
+            name=station.name,
+            city=station.city,
+            district=station.district,
+            lat=station.lat,
+            lon=station.lon,
+            zone_type=station.zone_type,
+            tier=station.tier,
+            authority=station.authority,
+            operating_mode=mode,
+            effective_ts=effective_iso,
+            latest_ts=latest_ts_val,
+            pm25=snap.get("pm25") if snap else None,
+            pm10=snap.get("pm10") if snap else None,
+            no2=snap.get("no2") if snap else None,
+            so2=snap.get("so2") if snap else None,
+            co=snap.get("co") if snap else None,
+            o3=snap.get("o3") if snap else None,
+            temp_c=snap.get("temp_c") if snap else None,
+            wind_speed_ms=snap.get("wind_speed_ms") if snap else None,
+            wind_dir_deg=snap.get("wind_dir_deg") if snap else None,
+            wind_cardinal=wind_card,
+            wind_display=wind_disp,
+            rh_pct=snap.get("rh_pct") if snap else None,
+            blh_m=snap.get("blh_m") if snap else None,
+            baseline_pm25=snap.get("baseline_pm25") if snap else None,
+            pm25_pm10_ratio=snap.get("pm25_pm10_ratio") if snap else None,
+            sensor_status=sensor_status,
+            severity=severity,
+            active_anomaly_id=snap.get("active_anomaly_id") if snap else None,
+            is_no_recent_data=is_no_recent_data,
+            precedents=precedent_items,
+        )
+
+    # ------------------------------------------------------------------
+    # 3c. GET /api/stations/{station_id}/day-ribbon
+    # ------------------------------------------------------------------
+
+    @app.get(
+        "/api/stations/{station_id}/day-ribbon",
+        response_model=StationDayRibbonResponse,
+    )
+    async def get_station_day_ribbon(
+        station_id: str,
+        date: Annotated[str | None, Query()] = None,
+        mode: Annotated[OperatingMode, Query()] = "past_date",
+        as_of_ts: Annotated[str | None, Query()] = None,
+        region_id: Annotated[str, Query()] = "karnataka",
+    ) -> StationDayRibbonResponse:
+        try:
+            region = reg.get_region(region_id)
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        station_map = {s.station_id: s for s in region.stations}
+        station = station_map.get(station_id)
+        if station is None:
+            raise HTTPException(
+                status_code=404, detail=f"Unknown station_id '{station_id}'"
+            )
+
+        cutoff_dt = (
+            parse_utc_ts(as_of_ts)
+            if (mode == "strict_replay" and as_of_ts is not None)
+            else None
+        )
+
+        if date is not None and date.strip():
+            try:
+                target_date = datetime.strptime(date.strip(), "%Y-%m-%d").date()
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Invalid `date` query parameter; expected YYYY-MM-DD.",
+                ) from exc
+        elif as_of_ts is not None:
+            target_date = parse_utc_ts(as_of_ts).astimezone(IST_TZ).date()
+        else:
+            ref_dt = (
+                duck.get_latest_timestamp(station_id=station_id, max_ts=cutoff_dt)
+                or duck.get_latest_timestamp(max_ts=cutoff_dt)
+                or now_utc()
+            )
+            target_date = ref_dt.astimezone(IST_TZ).date()
+
+        date_str = target_date.strftime("%Y-%m-%d")
+        min_dt, max_dt = duck.get_station_date_bounds(
+            station_id=station_id,
+            max_ts=cutoff_dt,
+        )
+        min_date_str = (
+            min_dt.astimezone(IST_TZ).strftime("%Y-%m-%d")
+            if min_dt is not None
+            else None
+        )
+        max_date_str = (
+            max_dt.astimezone(IST_TZ).strftime("%Y-%m-%d")
+            if max_dt is not None
+            else None
+        )
+
+        day_start_ist = datetime(
+            target_date.year,
+            target_date.month,
+            target_date.day,
+            0,
+            0,
+            tzinfo=IST_TZ,
+        )
+        day_start_utc = day_start_ist.astimezone(UTC)
+        day_end_utc = day_start_utc + timedelta(hours=24)
+
+        day_points = duck.get_station_timeseries(
+            station_id=station_id,
+            start_ts=day_start_utc,
+            end_ts=day_end_utc,
+            max_ts=cutoff_dt,
+        )
+        day_anoms = duck.list_anomalies(
+            station_id=station_id,
+            start_ts=day_start_utc,
+            end_ts=day_end_utc,
+            max_ts=cutoff_dt,
+            limit=50,
+        )
+
+        points_by_hour: dict[int, dict[str, Any]] = {}
+        for pt in day_points:
+            pt_dt = parse_utc_ts(pt["ts"])
+            offset_sec = (pt_dt - day_start_utc).total_seconds()
+            if 0.0 <= offset_sec < 86400.0:
+                h_idx = int(offset_sec // 3600)
+                points_by_hour[h_idx] = pt
+
+        sev_rank = {"extreme": 3, "high": 2, "moderate": 1}
+        hour_slots: list[DayRibbonHourSlot] = []
+        for hour_ist in range(24):
+            label_ist = f"{hour_ist:02d}:00"
+            slot_start_utc = day_start_utc + timedelta(hours=hour_ist)
+            pt = points_by_hour.get(hour_ist)
+            slot_anchor_dt = (
+                parse_utc_ts(pt["ts"])
+                if pt is not None
+                else (slot_start_utc + timedelta(minutes=30))
+            )
+            is_locked_future = bool(
+                mode == "strict_replay"
+                and cutoff_dt is not None
+                and slot_anchor_dt > cutoff_dt
+            )
+            if is_locked_future:
+                pm25_val: float | None = None
+                base_val: float | None = None
+                slot_sev: SeverityLevel = "normal"
+                has_spike = False
+            else:
+                pm25_val = pt.get("pm25") if pt is not None else None
+                base_val = pt.get("baseline_pm25_median") if pt is not None else None
+                iqr_val = pt.get("baseline_pm25_iqr") if pt is not None else None
+                overlapping_sevs = [
+                    str(a["severity"])
+                    for a in day_anoms
+                    if parse_utc_ts(a["onset_ts"])
+                    <= slot_anchor_dt
+                    <= parse_utc_ts(a["end_ts"])
+                ]
+                top_anom_sev = (
+                    max(overlapping_sevs, key=lambda s: sev_rank.get(s, 0))
+                    if overlapping_sevs
+                    else None
+                )
+                slot_sev = classify_pm25_severity(
+                    pm25_val,
+                    base_val,
+                    iqr_val,
+                    top_anom_sev if pm25_val is not None else None,
+                )
+                has_spike = slot_sev in ("moderate", "high", "extreme")
+
+            hour_slots.append(
+                DayRibbonHourSlot(
+                    hour_ist=hour_ist,
+                    label_ist=label_ist,
+                    anchor_ts=format_utc_ts(slot_anchor_dt),
+                    pm25=pm25_val,
+                    baseline_pm25=base_val,
+                    severity=slot_sev,
+                    has_spike=has_spike,
+                    is_locked_future=is_locked_future,
+                )
+            )
+
+        raw_notable = duck.list_anomalies(
+            station_ids=list(station_map.keys()),
+            max_ts=cutoff_dt,
+            limit=100,
+        )
+        raw_notable.sort(
+            key=lambda a: (
+                0 if a.get("demo_scenario_label") else 1,
+                0 if a["station_id"] == station_id else 1,
+                -float(a.get("z_score") or 0.0),
+            )
+        )
+        notable_items = [
+            AnomalyItem.model_validate(
+                {
+                    **a,
+                    "station_name": (
+                        station_map[a["station_id"]].name
+                        if a["station_id"] in station_map
+                        else a.get("station_name", "")
+                    ),
+                    "city": (
+                        station_map[a["station_id"]].city
+                        if a["station_id"] in station_map
+                        else a.get("city", "")
+                    ),
+                }
+            )
+            for a in raw_notable[:20]
+        ]
+
+        return StationDayRibbonResponse(
+            station_id=station_id,
+            date=date_str,
+            min_date=min_date_str,
+            max_date=max_date_str,
+            hours=hour_slots,
+            notable_anomalies=notable_items,
+        )
+
+    # ------------------------------------------------------------------
     # 4. GET /api/anomalies
     # ------------------------------------------------------------------
 
@@ -1125,6 +1457,32 @@ def create_app(
             curator_note=req_body.curator_note,
             station_meta=station_meta,
         )
+
+    # ------------------------------------------------------------------
+    # 9b. POST /api/investigations/{investigation_id}/handoff
+    # ------------------------------------------------------------------
+
+    @app.post(
+        "/api/investigations/{investigation_id}/handoff",
+        response_model=HandoffNoteResponse,
+    )
+    async def save_investigation_handoff(
+        investigation_id: str,
+        body: HandoffNoteRequest,
+    ) -> HandoffNoteResponse:
+        cleaned_note = body.handoff_note.strip()
+        if not cleaned_note:
+            raise HTTPException(
+                status_code=422,
+                detail="handoff_note must not be empty.",
+            )
+        try:
+            return sql.save_handoff_note(investigation_id, cleaned_note)
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown investigation_id '{investigation_id}'",
+            ) from exc
 
     # ------------------------------------------------------------------
     # 10. GET /api/investigations/{investigation_id}/export.md

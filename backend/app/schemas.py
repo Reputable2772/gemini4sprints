@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any, Literal
 
 from dateutil import parser as date_parser
@@ -139,6 +139,52 @@ def infer_karnataka_season(ts: str | datetime) -> SeasonId:
     if month in (6, 7, 8, 9):
         return "monsoon"
     return "postmonsoon_festive"
+
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+_COMPASS_16: tuple[str, ...] = (
+    "N",
+    "NNE",
+    "NE",
+    "ENE",
+    "E",
+    "ESE",
+    "SE",
+    "SSE",
+    "S",
+    "SSW",
+    "SW",
+    "WSW",
+    "W",
+    "WNW",
+    "NW",
+    "NNW",
+)
+
+
+def compass_cardinal(deg: float | None) -> str | None:
+    """Convert meteorological wind-FROM degrees `[0, 360)` to 16-point compass cardinal."""
+    if deg is None:
+        return None
+    idx = int(((float(deg) + 11.25) % 360.0) // 22.5)
+    return _COMPASS_16[idx]
+
+
+def format_wind_display(
+    wind_speed_ms: float | None,
+    wind_dir_deg: float | None,
+    *,
+    calm_threshold_ms: float = 1.0,
+) -> tuple[str | None, str]:
+    """Return `(wind_cardinal, wind_display)` formatted for Sensor Inspector UI."""
+    if wind_speed_ms is None:
+        return None, "No Data"
+    speed = float(wind_speed_ms)
+    if speed < calm_threshold_ms or wind_dir_deg is None:
+        return "Calm", f"{speed:.1f} m/s Calm"
+    card = compass_cardinal(wind_dir_deg)
+    return card, f"{speed:.1f} m/s from {card}"
 
 
 # ---------------------------------------------------------------------------
@@ -543,8 +589,75 @@ class InvestigationDetailResponse(BaseModel):
     trace_events: list[SSEEventEnvelope] = Field(default_factory=list)
     dossier: InvestigationDossier | None = None
     error_message: str | None = None
+    handoff_note: str | None = None
+    handoff_dispatched_at: str | None = None
     created_at: str
     completed_at: str | None = None
+
+
+class StationInspectorResponse(BaseModel):
+    station_id: str
+    name: str
+    city: str
+    district: str
+    lat: float
+    lon: float
+    zone_type: ZoneType
+    tier: StationTier
+    authority: str
+    operating_mode: OperatingMode = "live"
+    effective_ts: str
+    latest_ts: str | None = None
+    pm25: float | None = None
+    pm10: float | None = None
+    no2: float | None = None
+    so2: float | None = None
+    co: float | None = None
+    o3: float | None = None
+    temp_c: float | None = None
+    wind_speed_ms: float | None = None
+    wind_dir_deg: float | None = None
+    wind_cardinal: str | None = None
+    wind_display: str = "No Data"
+    rh_pct: float | None = None
+    blh_m: float | None = None
+    baseline_pm25: float | None = None
+    pm25_pm10_ratio: float | None = None
+    sensor_status: str = "missing"
+    severity: SeverityLevel = "normal"
+    active_anomaly_id: str | None = None
+    is_no_recent_data: bool = True
+    precedents: list[PrecedentEpisodeItem] = Field(default_factory=list)
+
+
+class DayRibbonHourSlot(BaseModel):
+    hour_ist: int
+    label_ist: str
+    anchor_ts: str
+    pm25: float | None = None
+    baseline_pm25: float | None = None
+    severity: SeverityLevel = "normal"
+    has_spike: bool = False
+    is_locked_future: bool = False
+
+
+class StationDayRibbonResponse(BaseModel):
+    station_id: str
+    date: str
+    min_date: str | None = None
+    max_date: str | None = None
+    hours: list[DayRibbonHourSlot]
+    notable_anomalies: list[AnomalyItem] = Field(default_factory=list)
+
+
+class HandoffNoteRequest(BaseModel):
+    handoff_note: str
+
+
+class HandoffNoteResponse(BaseModel):
+    investigation_id: str
+    handoff_note: str
+    dispatched_at: str
 
 
 class PinInvestigationRequest(BaseModel):

@@ -15,6 +15,7 @@ from app.config import get_settings
 from app.schemas import (
     CitationItem,
     DirectionPivotPayload,
+    HandoffNoteResponse,
     HypothesisScoresPayload,
     InvestigationDossier,
     PinInvestigationResponse,
@@ -52,6 +53,8 @@ CREATE TABLE IF NOT EXISTS investigations (
                             CHECK (provenance_tier IN ('curated', 'agent_inferred')),
     pinned_precedent_id     TEXT,
     error_message           TEXT,
+    handoff_note            TEXT,
+    handoff_dispatched_at   TEXT,
     created_at              TEXT NOT NULL,
     completed_at            TEXT
 );
@@ -168,11 +171,21 @@ class SQLiteRepo:
             conn.close()
 
     def init_schema(self) -> None:
-        """Ensure WAL mode and exact Section 5.2 DDL exist."""
+        """Ensure WAL mode, exact Section 5.2 DDL, and idempotent handoff columns exist."""
         with self._lock:
             conn = self._connect()
             try:
                 conn.executescript(SQLITE_DDL)
+                existing_cols = {
+                    str(r["name"])
+                    for r in conn.execute("PRAGMA table_info(investigations);").fetchall()
+                }
+                if "handoff_note" not in existing_cols:
+                    conn.execute("ALTER TABLE investigations ADD COLUMN handoff_note TEXT;")
+                if "handoff_dispatched_at" not in existing_cols:
+                    conn.execute(
+                        "ALTER TABLE investigations ADD COLUMN handoff_dispatched_at TEXT;"
+                    )
                 conn.commit()
             finally:
                 self._close_if_file(conn)
@@ -486,6 +499,38 @@ class SQLiteRepo:
                 conn.commit()
             finally:
                 self._close_if_file(conn)
+
+    def save_handoff_note(
+        self,
+        investigation_id: str,
+        handoff_note: str,
+    ) -> HandoffNoteResponse:
+        """Persist local officer handoff note & timestamp (`BR-08` advisory log only)."""
+        existing = self.get_investigation(investigation_id)
+        if existing is None:
+            raise KeyError(f"Unknown investigation_id '{investigation_id}'")
+        dispatched_iso = now_utc_iso()
+        cleaned = handoff_note.strip()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    UPDATE investigations
+                    SET handoff_note = ?,
+                        handoff_dispatched_at = ?
+                    WHERE investigation_id = ?
+                    """,
+                    (cleaned, dispatched_iso, investigation_id),
+                )
+                conn.commit()
+            finally:
+                self._close_if_file(conn)
+        return HandoffNoteResponse(
+            investigation_id=investigation_id,
+            handoff_note=cleaned,
+            dispatched_at=dispatched_iso,
+        )
 
     # ------------------------------------------------------------------
     # Precedent Episodes CRUD & Similarity Search
@@ -933,10 +978,13 @@ class SQLiteRepo:
 
     @staticmethod
     def _row_to_investigation_dict(row: sqlite3.Row) -> dict[str, Any]:
+        row_map = dict(row)
         scores_raw = json.loads(row["hypothesis_scores_json"] or "{}")
         pivots_raw = json.loads(row["pivots_json"] or "[]")
         traces_raw = json.loads(row["trace_events_json"] or "[]")
         dossier_raw = json.loads(row["dossier_json"]) if row["dossier_json"] else None
+        raw_handoff_note = row_map.get("handoff_note")
+        raw_handoff_ts = row_map.get("handoff_dispatched_at")
         return {
             "investigation_id": str(row["investigation_id"]),
             "region_id": str(row["region_id"]),
@@ -969,6 +1017,10 @@ class SQLiteRepo:
             "trace_events": traces_raw,
             "dossier": dossier_raw,
             "error_message": str(row["error_message"]) if row["error_message"] is not None else None,
+            "handoff_note": str(raw_handoff_note) if raw_handoff_note is not None else None,
+            "handoff_dispatched_at": (
+                format_utc_ts(raw_handoff_ts) if raw_handoff_ts is not None else None
+            ),
             "created_at": format_utc_ts(row["created_at"]),
             "completed_at": (
                 format_utc_ts(row["completed_at"]) if row["completed_at"] is not None else None

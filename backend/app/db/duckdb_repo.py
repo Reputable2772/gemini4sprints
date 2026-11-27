@@ -12,7 +12,7 @@ from typing import Any
 import duckdb
 
 from app.config import get_settings
-from app.schemas import HistorySpanSummary, format_utc_ts, parse_utc_ts
+from app.schemas import HistorySpanSummary, SeverityLevel, format_utc_ts, parse_utc_ts
 
 _EMPTY_TELEMETRY_DDL = """
 CREATE OR REPLACE VIEW telemetry AS
@@ -79,6 +79,31 @@ def _clean_float(val: Any) -> float | None:
     if math.isnan(f) or math.isinf(f):
         return None
     return round(f, 4)
+
+
+def classify_pm25_severity(
+    pm25: float | None,
+    med: float | None,
+    iqr: float | None,
+    anom_sev: str | None = None,
+) -> SeverityLevel:
+    """Compute canonical `SeverityLevel` from `pm25`, robust baseline, and active anomaly."""
+    if anom_sev in ("moderate", "high", "extreme"):
+        return anom_sev  # type: ignore[return-value]
+    if pm25 is None:
+        return "normal"
+    z_est = (
+        (pm25 - med) / max((iqr or 15.0) * 0.7413, 4.0)
+        if med is not None
+        else (pm25 - 40.0) / 15.0
+    )
+    if pm25 >= 180.0 or z_est >= 5.0:
+        return "extreme"
+    if pm25 >= 110.0 or z_est >= 3.5:
+        return "high"
+    if pm25 >= 75.0 or z_est >= 2.5:
+        return "moderate"
+    return "normal"
 
 
 def _sql_quote_path(path: Path) -> str:
@@ -389,25 +414,7 @@ class DuckDBRepo:
             iqr = _clean_float(r[9])
             anom_id = str(r[10]) if r[10] is not None else None
             anom_sev = str(r[11]) if r[11] is not None else None
-
-            if anom_sev in ("moderate", "high", "extreme"):
-                severity = anom_sev
-            elif pm25 is not None:
-                z_est = (
-                    (pm25 - med) / max((iqr or 15.0) * 0.7413, 4.0)
-                    if med is not None
-                    else (pm25 - 40.0) / 15.0
-                )
-                if pm25 >= 180.0 or z_est >= 5.0:
-                    severity = "extreme"
-                elif pm25 >= 110.0 or z_est >= 3.5:
-                    severity = "high"
-                elif pm25 >= 75.0 or z_est >= 2.5:
-                    severity = "moderate"
-                else:
-                    severity = "normal"
-            else:
-                severity = "normal"
+            severity = classify_pm25_severity(pm25, med, iqr, anom_sev)
 
             snapshots[sid] = {
                 "latest_ts": format_utc_ts(r[1]) if r[1] is not None else None,
@@ -421,6 +428,164 @@ class DuckDBRepo:
                 "active_anomaly_id": anom_id,
             }
         return snapshots
+
+    def get_station_inspector_snapshot(
+        self,
+        station_id: str,
+        max_ts: datetime | str | None = None,
+    ) -> dict[str, Any] | None:
+        """Return full multi-pollutant + weather snapshot and active anomaly for `station_id` (`<= max_ts`)."""
+        cutoff = self._coerce_ts(max_ts)
+        clauses = ["station_id = $station_id"]
+        params: dict[str, Any] = {"station_id": station_id}
+        if cutoff is not None:
+            clauses.append("ts <= $max_ts")
+            params["max_ts"] = cutoff
+        where_sql = f"WHERE {' AND '.join(clauses)}"
+
+        cur = self._cursor()
+        row = cur.execute(
+            f"""
+            WITH latest AS (
+                SELECT
+                    station_id,
+                    ts,
+                    pm25,
+                    pm10,
+                    no2,
+                    so2,
+                    co,
+                    o3,
+                    temp_c,
+                    rh_pct,
+                    wind_speed_ms,
+                    wind_dir_deg,
+                    blh_m,
+                    sensor_status,
+                    baseline_pm25_median,
+                    baseline_pm25_iqr,
+                    ROW_NUMBER() OVER (PARTITION BY station_id ORDER BY ts DESC) AS rn
+                FROM telemetry
+                {where_sql}
+            )
+            SELECT
+                l.ts,
+                l.pm25,
+                l.pm10,
+                l.no2,
+                l.so2,
+                l.co,
+                l.o3,
+                l.temp_c,
+                l.rh_pct,
+                l.wind_speed_ms,
+                l.wind_dir_deg,
+                l.blh_m,
+                l.sensor_status,
+                l.baseline_pm25_median,
+                l.baseline_pm25_iqr,
+                a.anomaly_id,
+                a.severity
+            FROM latest l
+            LEFT JOIN (
+                SELECT
+                    station_id,
+                    anomaly_id,
+                    severity,
+                    onset_ts,
+                    end_ts
+                FROM anomalies
+                {"WHERE onset_ts <= $max_ts" if cutoff is not None else ""}
+            ) a
+              ON a.station_id = l.station_id
+             AND a.onset_ts <= l.ts
+             AND a.end_ts >= l.ts
+            WHERE l.rn = 1
+            QUALIFY ROW_NUMBER() OVER (
+                PARTITION BY l.station_id
+                ORDER BY
+                    CASE a.severity
+                        WHEN 'extreme' THEN 3
+                        WHEN 'high' THEN 2
+                        WHEN 'moderate' THEN 1
+                        ELSE 0
+                    END DESC,
+                    a.onset_ts DESC NULLS LAST
+            ) = 1
+            """,
+            params,
+        ).fetchone()
+
+        if row is None or row[0] is None:
+            return None
+
+        pm25 = _clean_float(row[1])
+        pm10 = _clean_float(row[2])
+        med = _clean_float(row[13])
+        iqr = _clean_float(row[14])
+        anom_id = str(row[15]) if row[15] is not None else None
+        anom_sev = str(row[16]) if row[16] is not None else None
+        severity = classify_pm25_severity(pm25, med, iqr, anom_sev)
+        ratio = (
+            round(pm25 / pm10, 4)
+            if pm25 is not None and pm10 is not None and pm10 > 0.0
+            else None
+        )
+
+        return {
+            "latest_ts": format_utc_ts(row[0]),
+            "pm25": pm25,
+            "pm10": pm10,
+            "no2": _clean_float(row[3]),
+            "so2": _clean_float(row[4]),
+            "co": _clean_float(row[5]),
+            "o3": _clean_float(row[6]),
+            "temp_c": _clean_float(row[7]),
+            "rh_pct": _clean_float(row[8]),
+            "wind_speed_ms": _clean_float(row[9]),
+            "wind_dir_deg": _clean_float(row[10]),
+            "blh_m": _clean_float(row[11]),
+            "sensor_status": str(row[12]) if row[12] is not None else "missing",
+            "baseline_pm25": med,
+            "baseline_pm25_iqr": iqr,
+            "pm25_pm10_ratio": ratio,
+            "severity": severity,
+            "active_anomaly_id": anom_id,
+        }
+
+    def get_station_date_bounds(
+        self,
+        station_id: str | None = None,
+        max_ts: datetime | str | None = None,
+    ) -> tuple[datetime | None, datetime | None]:
+        """Return `(min_ts, max_ts)` for `station_id` (`<= max_ts`), falling back to regional span."""
+        cutoff = self._coerce_ts(max_ts)
+        cur = self._cursor()
+        if station_id is not None:
+            clauses = ["station_id = $station_id"]
+            params: dict[str, Any] = {"station_id": station_id}
+            if cutoff is not None:
+                clauses.append("ts <= $max_ts")
+                params["max_ts"] = cutoff
+            row = cur.execute(
+                f"SELECT MIN(ts), MAX(ts) FROM telemetry WHERE {' AND '.join(clauses)}",
+                params,
+            ).fetchone()
+            if row and row[0] is not None and row[1] is not None:
+                return parse_utc_ts(row[0]), parse_utc_ts(row[1])
+
+        g_params: dict[str, Any] = {}
+        g_where = ""
+        if cutoff is not None:
+            g_where = "WHERE ts <= $max_ts"
+            g_params["max_ts"] = cutoff
+        g_row = cur.execute(
+            f"SELECT MIN(ts), MAX(ts) FROM telemetry {g_where}",
+            g_params,
+        ).fetchone()
+        if not g_row or g_row[0] is None or g_row[1] is None:
+            return None, None
+        return parse_utc_ts(g_row[0]), parse_utc_ts(g_row[1])
 
     def get_station_timeseries(
         self,

@@ -834,3 +834,261 @@ async def test_public_config_serves_maps_key_without_leaking_backend_secrets(
         assert (await client.get("/api/health")).json()["maps_configured"] is True
 
 
+@pytest.mark.asyncio
+async def test_station_inspector_live_replay_staleness_and_not_found(
+    tmp_path: Path,
+) -> None:
+    """Verifies GET /api/stations/{id}/inspector readings, wind display, >6h staleness, and strict_replay precedent gating."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+
+    cutoff_iso = "2025-11-14T02:00:00Z"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        # 1. Peenya inspector at strict_replay T = 2025-11-14T02:00:00Z
+        r_insp = await client.get(
+            "/api/stations/ka_blr_peenya/inspector",
+            params={"mode": "strict_replay", "as_of_ts": cutoff_iso},
+        )
+        assert r_insp.status_code == 200
+        insp = r_insp.json()
+        assert insp["station_id"] == "ka_blr_peenya"
+        assert insp["name"] == "Peenya"
+        assert insp["authority"] == "KSPCB Regional Office - Peenya"
+        assert insp["latest_ts"] == cutoff_iso
+        assert insp["pm25"] == 248.4
+        assert insp["pm10"] == 318.0
+        assert insp["no2"] == 58.2
+        assert insp["so2"] == 31.4
+        assert insp["co"] == 2.15
+        assert insp["wind_speed_ms"] == 2.9
+        assert insp["wind_dir_deg"] == 292.0
+        assert insp["wind_cardinal"] == "WNW"
+        assert insp["wind_display"] == "2.9 m/s from WNW"
+        assert insp["rh_pct"] == 64.0
+        assert insp["blh_m"] == 340.0
+        assert insp["severity"] == "extreme"
+        assert insp["active_anomaly_id"] == "anom_ka_blr_peenya_20251114T0200Z"
+        assert insp["is_no_recent_data"] is False
+        assert [p["precedent_id"] for p in insp["precedents"]] == ["prec_past_curated_2024"]
+
+        # 2. >6h stale reading from effective_ts flags is_no_recent_data=True
+        r_stale = await client.get(
+            "/api/stations/ka_blr_peenya/inspector",
+            params={"mode": "past_date", "as_of_ts": "2025-11-14T22:00:00Z"},
+        )
+        assert r_stale.status_code == 200
+        stale_body = r_stale.json()
+        assert stale_body["latest_ts"] == "2025-11-14T14:00:00Z"
+        assert stale_body["is_no_recent_data"] is True
+
+        # 3. Station with zero telemetry rows -> is_no_recent_data=True & clean "No Data" wind_display
+        r_sparse = await client.get("/api/stations/ka_klb_lbs_nagar/inspector")
+        assert r_sparse.status_code == 200
+        sparse_body = r_sparse.json()
+        assert sparse_body["latest_ts"] is None
+        assert sparse_body["sensor_status"] == "missing"
+        assert sparse_body["wind_display"] == "No Data"
+        assert sparse_body["is_no_recent_data"] is True
+
+        # 4. Unknown station -> 404 (no fake fallback station!)
+        assert (await client.get("/api/stations/nonexistent_station/inspector")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_station_day_ribbon_ist_slots_and_strict_replay_future_clamping(
+    tmp_path: Path,
+) -> None:
+    """Verifies GET /api/stations/{id}/day-ribbon 24h IST slots, future-hour clamping in strict_replay, and notable_anomalies."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+
+    cutoff_iso = "2025-11-14T02:00:00Z"  # 07:30 IST -> hour_ist == 7 on 2025-11-14
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        # 1. past_date mode exposes all 24 hours including T+6h (13:00 IST) and T+12h (19:00 IST)
+        r_past = await client.get(
+            "/api/stations/ka_blr_peenya/day-ribbon",
+            params={"date": "2025-11-14", "mode": "past_date"},
+        )
+        assert r_past.status_code == 200
+        past_rib = r_past.json()
+        assert past_rib["station_id"] == "ka_blr_peenya"
+        assert past_rib["date"] == "2025-11-14"
+        assert past_rib["min_date"] == "2025-11-14"
+        assert past_rib["max_date"] == "2025-11-14"
+        assert len(past_rib["hours"]) == 24
+        assert [s["hour_ist"] for s in past_rib["hours"]] == list(range(24))
+        assert past_rib["hours"][0]["label_ist"] == "00:00"
+        assert past_rib["hours"][23]["label_ist"] == "23:00"
+
+        slot_7_past = past_rib["hours"][7]
+        assert slot_7_past["anchor_ts"] == cutoff_iso
+        assert slot_7_past["pm25"] == 248.4
+        assert slot_7_past["has_spike"] is True
+        assert slot_7_past["is_locked_future"] is False
+
+        slot_13_past = past_rib["hours"][13]
+        assert slot_13_past["anchor_ts"] == "2025-11-14T08:00:00Z"
+        assert slot_13_past["pm25"] == 340.0
+        assert slot_13_past["has_spike"] is True
+        assert slot_13_past["is_locked_future"] is False
+
+        assert len(past_rib["notable_anomalies"]) == 2
+
+        # 2. strict_replay at T=02:00:00Z locks hours 8..23 and clamps their pm25 to None!
+        r_replay = await client.get(
+            "/api/stations/ka_blr_peenya/day-ribbon",
+            params={"date": "2025-11-14", "mode": "strict_replay", "as_of_ts": cutoff_iso},
+        )
+        assert r_replay.status_code == 200
+        rep_rib = r_replay.json()
+        assert len(rep_rib["hours"]) == 24
+        assert rep_rib["hours"][7]["pm25"] == 248.4
+        assert rep_rib["hours"][7]["is_locked_future"] is False
+
+        for future_slot in rep_rib["hours"][8:]:
+            assert future_slot["anchor_ts"] > cutoff_iso
+            assert future_slot["is_locked_future"] is True
+            assert future_slot["pm25"] is None
+            assert future_slot["has_spike"] is False
+
+        assert [a["anomaly_id"] for a in rep_rib["notable_anomalies"]] == [
+            "anom_ka_blr_peenya_20251114T0200Z"
+        ]
+        assert rep_rib["notable_anomalies"][0]["peak_value"] == 248.4
+
+        # 3. Unknown station -> 404; bad date -> 422
+        assert (await client.get("/api/stations/unknown/day-ribbon")).status_code == 404
+        assert (
+            await client.get(
+                "/api/stations/ka_blr_peenya/day-ribbon",
+                params={"date": "not-a-date"},
+            )
+        ).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_investigation_handoff_note_persistence_and_legacy_sqlite_migration(
+    tmp_path: Path,
+) -> None:
+    """Verifies POST /api/investigations/{id}/handoff local persistence (BR-08) and idempotent SQLite ALTER TABLE."""
+    import sqlite3
+
+    # Verify idempotent ALTER TABLE migration on an older investigations table lacking handoff columns
+    legacy_db = tmp_path / "legacy_casebook.db"
+    raw_conn = sqlite3.connect(str(legacy_db))
+    raw_conn.execute(
+        """
+        CREATE TABLE investigations (
+            investigation_id TEXT PRIMARY KEY,
+            region_id TEXT NOT NULL DEFAULT 'karnataka',
+            station_id TEXT NOT NULL,
+            anomaly_id TEXT,
+            pollutant TEXT NOT NULL DEFAULT 'pm25',
+            operating_mode TEXT NOT NULL,
+            anchor_ts TEXT NOT NULL,
+            window_start_ts TEXT NOT NULL,
+            window_end_ts TEXT NOT NULL,
+            status TEXT NOT NULL,
+            lead_model_used TEXT NOT NULL,
+            lead_interaction_id TEXT,
+            dominant_hypothesis TEXT,
+            recommended_authority TEXT,
+            hypothesis_scores_json TEXT NOT NULL DEFAULT '{}',
+            pivots_json TEXT NOT NULL DEFAULT '[]',
+            trace_events_json TEXT NOT NULL DEFAULT '[]',
+            dossier_json TEXT,
+            provenance_tier TEXT NOT NULL DEFAULT 'agent_inferred',
+            pinned_precedent_id TEXT,
+            error_message TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        """
+    )
+    raw_conn.commit()
+    raw_conn.close()
+
+    upgraded_repo = SQLiteRepo(db_path=legacy_db)
+    upgraded_repo.init_schema()  # Idempotent second call must also succeed cleanly
+
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        r_create = await client.post(
+            "/api/investigations",
+            json={
+                "station_id": "ka_blr_peenya",
+                "operating_mode": "strict_replay",
+                "anchor_ts": "2025-11-14T02:00:00Z",
+            },
+        )
+        assert r_create.status_code == 202
+        inv_id = r_create.json()["investigation_id"]
+
+        note_text = (
+            "Peenya PM2.5 reached 248.4 ug/m3 at 07:30 IST [C1] with Kannada local smoke report [C2]. "
+            "Requesting KSPCB Regional Office Phase-2 boiler inspection."
+        )
+        r_handoff = await client.post(
+            f"/api/investigations/{inv_id}/handoff",
+            json={"handoff_note": f"  {note_text}  "},
+        )
+        assert r_handoff.status_code == 200
+        handoff_body = r_handoff.json()
+        assert handoff_body["investigation_id"] == inv_id
+        assert handoff_body["handoff_note"] == note_text
+        assert handoff_body["dispatched_at"].endswith("Z")
+
+        r_detail = await client.get(f"/api/investigations/{inv_id}")
+        assert r_detail.status_code == 200
+        detail_body = r_detail.json()
+        assert detail_body["handoff_note"] == note_text
+        assert detail_body["handoff_dispatched_at"] == handoff_body["dispatched_at"]
+
+        # Validation & 404 checks
+        assert (
+            await client.post(
+                f"/api/investigations/{inv_id}/handoff",
+                json={"handoff_note": "   "},
+            )
+        ).status_code == 422
+        assert (
+            await client.post(
+                "/api/investigations/inv_nonexistent/handoff",
+                json={"handoff_note": "Valid note"},
+            )
+        ).status_code == 404
+
+
+
