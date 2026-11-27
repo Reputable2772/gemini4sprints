@@ -312,6 +312,31 @@ class ToolWarning(BaseModel):
     recoverable: bool = True
 
 
+class HypothesisCheckpointSnapshot(BaseModel):
+    step_index: Literal[1, 2, 3]
+    checkpoint_id: str
+    short_label: str
+    probabilities: dict[HypothesisId, float]
+    deltas_pct: dict[HypothesisId, int]
+    pivot_triggered: bool = False
+
+
+class StructuredThoughtStep(BaseModel):
+    step_number: int
+    question: str
+    checked_summary: str
+    probability_update: str
+    citation_ids: list[str] = Field(default_factory=list)
+    phase: ResearchPhase
+
+
+class BaselineCurvePoint(BaseModel):
+    ts: str
+    label_ist: str
+    actual_pm25: float | None = None
+    baseline_pm25: float | None = None
+
+
 class InvestigationDossier(BaseModel):
     headline_conclusion: str
     executive_summary_markdown: str
@@ -326,6 +351,9 @@ class InvestigationDossier(BaseModel):
     unresolved_questions: list[str] = Field(default_factory=list)
     tool_warnings: list[str] = Field(default_factory=list)
     authority_recommendation: AuthorityRecommendation
+    checkpoint_history: list[HypothesisCheckpointSnapshot] = Field(default_factory=list)
+    thought_steps: list[StructuredThoughtStep] = Field(default_factory=list)
+    baseline_curve: list[BaselineCurvePoint] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

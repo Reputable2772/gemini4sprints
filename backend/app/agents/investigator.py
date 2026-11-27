@@ -43,12 +43,15 @@ from app.db.sqlite_repo import SQLiteRepo
 from app.schemas import (
     ALL_HYPOTHESIS_IDS,
     HYPOTHESIS_LABELS,
+    IST_TZ,
     AuthorityId,
     AuthorityRecommendation,
+    BaselineCurvePoint,
     CitationItem,
     CreateInvestigationRequest,
     DirectionPivotPayload,
     DossierReadyPayload,
+    HypothesisCheckpointSnapshot,
     HypothesisEvaluation,
     HypothesisId,
     HypothesisScoresPayload,
@@ -60,6 +63,7 @@ from app.schemas import (
     SSEEventEnvelope,
     SSEEventType,
     StationMetadata,
+    StructuredThoughtStep,
     ThinkingDeltaPayload,
     format_utc_ts,
     infer_karnataka_season,
@@ -311,6 +315,349 @@ def _deterministic_hypothesis_evidence(
     return sup, con, c_ids
 
 
+_PLAIN_HYPOTHESIS_NAMES: dict[HypothesisId, str] = {
+    "localized_upwind_source": "Local Factory, Waste Burning, or Dust Upwind",
+    "regional_or_festival_plume": "City-Wide Smoke & Regional Plume",
+    "humidity_inversion_artifact": "Morning Fog, Mist, or Trapped Air",
+    "routine_diurnal_traffic": "Routine Rush-Hour Traffic",
+    "sensor_fault": "Broken or Drifting Sensor",
+}
+
+_CHECKPOINT_DEFS: tuple[tuple[Literal[1, 2, 3], str, str], ...] = (
+    (1, "post_measurement", "1. Initial"),
+    (2, "post_spatial", "2. Wind Check"),
+    (3, "final", "3. Final"),
+)
+
+
+def _build_checkpoint_history(
+    recorded_checkpoints: dict[str, tuple[HypothesisScoresPayload, bool]],
+    final_scores: HypothesisScoresPayload,
+    pivots: list[DirectionPivotPayload],
+) -> list[HypothesisCheckpointSnapshot]:
+    """Assemble ordered 3-step `HypothesisCheckpointSnapshot` list with integer percentage-point deltas."""
+    snapshots: list[HypothesisCheckpointSnapshot] = []
+    prev_probs: dict[HypothesisId, float] | None = None
+    any_pivot = bool(pivots)
+
+    for step_idx, cp_id, short_label in _CHECKPOINT_DEFS:
+        entry = recorded_checkpoints.get(cp_id)
+        if entry is not None:
+            scores_obj, pivot_active = entry
+        else:
+            scores_obj = final_scores
+            pivot_active = any_pivot if step_idx == 3 else False
+
+        probs: dict[HypothesisId, float] = {
+            h: round(float(scores_obj.probabilities.get(h, 0.0)), 4)
+            for h in ALL_HYPOTHESIS_IDS
+        }
+        if prev_probs is None:
+            deltas_pct = {h: 0 for h in ALL_HYPOTHESIS_IDS}
+        else:
+            deltas_pct = {
+                h: round(probs[h] * 100) - round(prev_probs[h] * 100)
+                for h in ALL_HYPOTHESIS_IDS
+            }
+
+        snapshots.append(
+            HypothesisCheckpointSnapshot(
+                step_index=step_idx,
+                checkpoint_id=cp_id,
+                short_label=short_label,
+                probabilities=probs,
+                deltas_pct=deltas_pct,
+                pivot_triggered=bool(pivot_active),
+            )
+        )
+        prev_probs = probs
+
+    return snapshots
+
+
+def _format_prob_shift(
+    prev_probs: dict[HypothesisId, float],
+    curr_probs: dict[HypothesisId, float],
+) -> str:
+    """Format concise plain-spoken probability shift string between two checkpoints."""
+    ranked_moves = sorted(
+        ALL_HYPOTHESIS_IDS,
+        key=lambda h: abs(round(curr_probs[h] * 100) - round(prev_probs[h] * 100)),
+        reverse=True,
+    )
+    parts: list[str] = []
+    for h in ranked_moves[:2]:
+        p_old = round(prev_probs[h] * 100)
+        p_new = round(curr_probs[h] * 100)
+        if p_old != p_new:
+            parts.append(f"{_PLAIN_HYPOTHESIS_NAMES[h]} {p_old}% → {p_new}%")
+    if parts:
+        return " · ".join(parts)
+    dom = max(ALL_HYPOTHESIS_IDS, key=lambda h: curr_probs[h])
+    return f"{_PLAIN_HYPOTHESIS_NAMES[dom]} steady at {round(curr_probs[dom] * 100)}%"
+
+
+def _build_structured_thought_steps(
+    *,
+    station: StationMetadata,
+    fence: TemporalFence,
+    measurement_summary: dict[str, Any],
+    spatial_summary: dict[str, Any],
+    matched_precedents: list[dict[str, Any]],
+    citations: list[CitationItem],
+    checkpoint_history: list[HypothesisCheckpointSnapshot],
+    certainty_level: str,
+) -> list[StructuredThoughtStep]:
+    """Synthesize plain-spoken `Question -> Checked -> Update` cards from verified tool outputs."""
+    valid_cit_ids = {c.citation_id for c in citations}
+    meas_cits = [c.citation_id for c in citations if c.source_type == "telemetry"]
+    spat_cits = [c.citation_id for c in citations if c.source_type == "weather"]
+    prec_cits = [c.citation_id for c in citations if c.source_type == "precedent"]
+    ext_cits = [
+        c.citation_id
+        for c in citations
+        if c.source_type not in ("telemetry", "weather", "precedent")
+    ]
+
+    cp1 = checkpoint_history[0] if len(checkpoint_history) >= 1 else None
+    cp2 = checkpoint_history[1] if len(checkpoint_history) >= 2 else cp1
+    cp3 = checkpoint_history[2] if len(checkpoint_history) >= 3 else cp2
+
+    anchor_ist = fence.anchor_ts.astimezone(IST_TZ).strftime("%H:%M IST")
+    steps: list[StructuredThoughtStep] = []
+
+    # Step 1: Measurement & Sensor Sanity Gate
+    hard_fault = bool(measurement_summary.get("hard_sensor_fault"))
+    pm25_val = measurement_summary.get("pm25_at_anchor")
+    pm10_val = measurement_summary.get("pm10_at_anchor")
+    ratio = measurement_summary.get("pm25_pm10_ratio")
+    rh_val = measurement_summary.get("rh_pct")
+    blh_val = measurement_summary.get("blh_m")
+    flatline_h = measurement_summary.get("flatline_hours", 0)
+    status_str = measurement_summary.get("sensor_status", "ok")
+    gas_surge = bool(measurement_summary.get("combustion_gas_surge"))
+
+    if hard_fault:
+        flags_txt = ", ".join(str(f) for f in (measurement_summary.get("flags") or []))
+        meas_checked = (
+            f"Checked {station.name} telemetry around {anchor_ist}: sensor status='{status_str}', "
+            f"flatline streak={flatline_h}h, PM2.5={pm25_val} µg/m³ vs PM10={pm10_val} µg/m³ ({flags_txt})."
+        )
+    else:
+        ratio_txt = f"{round(float(ratio) * 100)}%" if ratio is not None else "N/A"
+        gas_txt = (
+            "co-located combustion gases (NO₂/SO₂/CO) surged alongside PM2.5"
+            if gas_surge
+            else "co-located combustion gases stayed near baseline"
+        )
+        meas_checked = (
+            f"Checked {station.name} telemetry at {anchor_ist}: PM2.5={pm25_val} µg/m³, "
+            f"PM10={pm10_val} µg/m³ (fine share {ratio_txt}), RH={rh_val}%, BLH={blh_val} m; "
+            f"channel status '{status_str}' ({flatline_h}h flatline) and {gas_txt}."
+        )
+
+    if cp1 is not None:
+        cp1_dom = max(ALL_HYPOTHESIS_IDS, key=lambda h: cp1.probabilities[h])
+        sf_pct = round(cp1.probabilities["sensor_fault"] * 100)
+        dom_pct = round(cp1.probabilities[cp1_dom] * 100)
+        meas_update = (
+            f"Broken or Drifting Sensor jumped to {sf_pct}% (Stage-1 fault gate triggered)"
+            if cp1_dom == "sensor_fault"
+            else f"Broken Sensor {sf_pct}% · {_PLAIN_HYPOTHESIS_NAMES[cp1_dom]} initial lead at {dom_pct}%"
+        )
+    else:
+        meas_update = "Initial sensor physics screening complete"
+
+    steps.append(
+        StructuredThoughtStep(
+            step_number=1,
+            question="Is the sensor faulty, stuck, or showing a humidity mist artifact?",
+            checked_summary=meas_checked,
+            probability_update=meas_update,
+            citation_ids=[cid for cid in meas_cits[:2] if cid in valid_cit_ids],
+            phase="measurement",
+        )
+    )
+
+    # Step 2: Spatial Neighbor & Wind Vector Check
+    neighbors = spatial_summary.get("neighbors") or []
+    wind_spd = spatial_summary.get("wind_speed_ms")
+    wind_card = spatial_summary.get("wind_cardinal") or "Calm"
+    nearest_km = spatial_summary.get("nearest_active_km")
+    is_sparse = bool(spatial_summary.get("is_sparse_district"))
+
+    if is_sparse:
+        spat_checked = (
+            f"Checked regional network under {wind_spd} m/s {wind_card} wind: nearest active station "
+            f"is {nearest_km if nearest_km is not None else '>50'} km away (> 50 km sparse threshold), "
+            f"leaving city-wide vs. local plume scale open in {station.city}."
+        )
+    elif neighbors:
+        sample_nb = ", ".join(
+            f"{n.get('name')} ({n.get('distance_km')} km, PM2.5={n.get('pm25_at_anchor')} µg/m³)"
+            for n in neighbors[:3]
+            if isinstance(n, dict)
+        )
+        if spatial_summary.get("multi_station_corroborated"):
+            spat_checked = (
+                f"Checked neighboring monitors under {wind_spd} m/s {wind_card} wind: "
+                f"{sample_nb} spiked in the same window, confirming multi-station spread."
+            )
+        elif spatial_summary.get("regional_plume_disconfirmed"):
+            spat_checked = (
+                f"Checked neighboring monitors under {wind_spd} m/s {wind_card} wind: "
+                f"{sample_nb} stayed normal, ruling out city-wide smog and isolating the plume near {station.name}."
+            )
+        else:
+            spat_checked = (
+                f"Compared {len(neighbors)} monitors within 50 km under {wind_spd} m/s {wind_card} wind ({sample_nb})."
+            )
+    else:
+        spat_checked = str(
+            spatial_summary.get("summary")
+            or f"Checked spatial wind alignment ({wind_spd} m/s {wind_card}) around {station.name}."
+        )
+
+    spat_update = (
+        _format_prob_shift(cp1.probabilities, cp2.probabilities)
+        if (cp1 is not None and cp2 is not None)
+        else "Spatial and wind sector calibration updated"
+    )
+    steps.append(
+        StructuredThoughtStep(
+            step_number=2,
+            question="Is this isolated near one monitor or happening across the city?",
+            checked_summary=spat_checked,
+            probability_update=spat_update,
+            citation_ids=[cid for cid in (spat_cits[:2] or meas_cits[:1]) if cid in valid_cit_ids],
+            phase="spatial",
+        )
+    )
+
+    # Step 3: Precedent Casebook Check
+    if matched_precedents:
+        top_p = matched_precedents[0]
+        prec_checked = (
+            f"Matched {len(matched_precedents)} historical episode(s) in Karnataka casebook; "
+            f"closest match: '{top_p.get('approximate_cause_title')}' ({top_p.get('provenance_tier')}, "
+            f"peak {top_p.get('peak_value')} µg/m³)."
+        )
+        top_p_hyp = top_p.get("dominant_hypothesis")
+        prec_label = (
+            _PLAIN_HYPOTHESIS_NAMES[top_p_hyp]
+            if top_p_hyp in _PLAIN_HYPOTHESIS_NAMES
+            else str(top_p_hyp or "prior signature")
+        )
+        prec_update = f"Historical signature aligns with {prec_label}"
+    else:
+        prec_checked = (
+            f"Queried Karnataka casebook for prior {station.zone_type}-zone episodes with matching "
+            "season, hour, and PM2.5/PM10 ratio; 0 cataloged precedents exceeded threshold."
+        )
+        prec_update = "No prior precedent override; relying on live physics & corroboration"
+
+    steps.append(
+        StructuredThoughtStep(
+            step_number=3,
+            question="Have we seen this exact pollution signature here in the past?",
+            checked_summary=prec_checked,
+            probability_update=prec_update,
+            citation_ids=[cid for cid in prec_cits[:2] if cid in valid_cit_ids],
+            phase="precedent",
+        )
+    )
+
+    # Step 4: Multilingual Open-Source Corroboration & Final Lock
+    ext_items = [
+        c for c in citations if c.source_type not in ("telemetry", "weather", "precedent")
+    ]
+    if hard_fault and not ext_items:
+        corrob_checked = (
+            "External factory/ward blame suppressed because Stage-1 telemetry sanity checks "
+            "confirmed an on-site sensor anomaly with clean neighboring stations."
+        )
+    elif ext_items:
+        langs = sorted({("Kannada" if c.language == "kn" else "English") for c in ext_items})
+        titles_preview = "; ".join(c.title[:70] for c in ext_items[:2])
+        corrob_checked = (
+            f"Found {len(ext_items)} temporally verified {' & '.join(langs)} source(s) within "
+            f"[{format_utc_iso(fence.window_start_ts)}, {format_utc_iso(fence.window_end_ts)}]: {titles_preview}."
+        )
+    else:
+        corrob_checked = (
+            f"Searched English and Kannada news, civic notices, and local video feeds within "
+            f"[{format_utc_iso(fence.window_start_ts)}, {format_utc_iso(fence.window_end_ts)}]; "
+            "0 verified external incident reports matched ('silent anomaly')."
+        )
+
+    if cp3 is not None:
+        cp3_dom = max(ALL_HYPOTHESIS_IDS, key=lambda h: cp3.probabilities[h])
+        cp3_pct = round(cp3.probabilities[cp3_dom] * 100)
+        shift_str = (
+            f"{_format_prob_shift(cp2.probabilities, cp3.probabilities)} · "
+            if (cp2 is not None and cp2.probabilities != cp3.probabilities)
+            else ""
+        )
+        corrob_update = (
+            f"{shift_str}Final conclusion locked: {_PLAIN_HYPOTHESIS_NAMES[cp3_dom]} "
+            f"({cp3_pct}%, {certainty_level.replace('_', ' ')} certainty)"
+        )
+    else:
+        corrob_update = "Final hypothesis probabilities locked"
+
+    steps.append(
+        StructuredThoughtStep(
+            step_number=4,
+            question="Do local English or Kannada reports confirm an upwind incident?",
+            checked_summary=corrob_checked,
+            probability_update=corrob_update,
+            citation_ids=[
+                cid for cid in (ext_cits[:3] or meas_cits[:1]) if cid in valid_cit_ids
+            ],
+            phase="corroboration_web" if ext_items or not hard_fault else "synthesis",
+        )
+    )
+
+    return steps
+
+
+def _build_baseline_curve(
+    *,
+    duckdb_repo: DuckDBRepo,
+    station_id: str,
+    anchor_ts: Any,
+    fallback_baseline: float | None = None,
+) -> list[BaselineCurvePoint]:
+    """Fetch 24h trajectory `[anchor_ts - 23h, anchor_ts]` from DuckDB (`<= anchor_ts`)."""
+    anchor_dt = parse_utc_ts(anchor_ts)
+    rows = duckdb_repo.get_window_around_anchor(
+        station_id=station_id,
+        anchor_ts=anchor_dt,
+        hours_before=23,
+        hours_after=0,
+        max_ts=anchor_dt,
+    )
+    anchor_iso = format_utc_ts(anchor_dt)
+    curve: list[BaselineCurvePoint] = []
+    for r in rows:
+        ts_str = str(r.get("ts") or "")
+        if not ts_str or ts_str > anchor_iso:
+            continue
+        dt_ist = parse_utc_ts(ts_str).astimezone(IST_TZ)
+        base_med = r.get("baseline_pm25_median")
+        if base_med is None:
+            base_med = fallback_baseline
+        curve.append(
+            BaselineCurvePoint(
+                ts=ts_str,
+                label_ist=dt_ist.strftime("%H:%M"),
+                actual_pm25=r.get("pm25"),
+                baseline_pm25=base_med,
+            )
+        )
+    return curve
+
+
 def _assemble_verified_dossier(
     *,
     station: StationMetadata,
@@ -324,6 +671,8 @@ def _assemble_verified_dossier(
     matched_precedents: list[dict[str, Any]],
     citations: list[CitationItem],
     tool_warnings: list[str],
+    recorded_checkpoints: dict[str, tuple[HypothesisScoresPayload, bool]] | None = None,
+    baseline_curve: list[BaselineCurvePoint] | None = None,
     llm_synthesis: _LLMDossierSynthesis | None = None,
 ) -> InvestigationDossier:
     """Build a schema-complete, provenance-verified ``InvestigationDossier``."""
@@ -497,6 +846,22 @@ def _assemble_verified_dossier(
         ),
     )
 
+    cp_history = _build_checkpoint_history(
+        recorded_checkpoints=recorded_checkpoints or {},
+        final_scores=final_scores,
+        pivots=pivots,
+    )
+    thought_steps = _build_structured_thought_steps(
+        station=station,
+        fence=fence,
+        measurement_summary=measurement_summary,
+        spatial_summary=spatial_summary,
+        matched_precedents=matched_precedents,
+        citations=citations,
+        checkpoint_history=cp_history,
+        certainty_level=certainty,
+    )
+
     return InvestigationDossier(
         headline_conclusion=headline,
         executive_summary_markdown=exec_md,
@@ -511,6 +876,9 @@ def _assemble_verified_dossier(
         unresolved_questions=unresolved,
         tool_warnings=tool_warnings,
         authority_recommendation=auth_rec,
+        checkpoint_history=cp_history,
+        thought_steps=thought_steps,
+        baseline_curve=list(baseline_curve or []),
     )
 
 
@@ -612,6 +980,7 @@ async def run_autonomous_investigation(
     tool_warnings: list[str] = []
     latest_scores: HypothesisScoresPayload | None = None
     latest_auth_conf: float = 0.85
+    recorded_checkpoints: dict[str, tuple[HypothesisScoresPayload, bool]] = {}
     step_counter = 0
     lead_interaction_id: str | None = None
 
@@ -696,6 +1065,7 @@ async def run_autonomous_investigation(
         )
         if auto_pivot is not None:
             await _record_and_emit_pivot(auto_pivot)
+        recorded_checkpoints[checkpoint] = (new_scores, bool(pivots_list))
         return new_scores
 
     async def _execute_tool(tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -1226,6 +1596,16 @@ async def run_autonomous_investigation(
 
             final_scores = await _score_checkpoint("final", "final_synthesis")
 
+        baseline_curve = _build_baseline_curve(
+            duckdb_repo=duckdb_repo,
+            station_id=station.station_id,
+            anchor_ts=fence.anchor_ts,
+            fallback_baseline=(
+                measurement_summary.get("baseline_pm25_median")
+                or (anomaly_record.get("baseline_value") if anomaly_record else None)
+            ),
+        )
+
         dossier = _assemble_verified_dossier(
             station=station,
             region=region,
@@ -1238,6 +1618,8 @@ async def run_autonomous_investigation(
             matched_precedents=matched_precedents,
             citations=citations_list,
             tool_warnings=tool_warnings,
+            recorded_checkpoints=recorded_checkpoints,
+            baseline_curve=baseline_curve,
             llm_synthesis=llm_synthesis,
         )
 

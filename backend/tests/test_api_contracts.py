@@ -1091,4 +1091,216 @@ async def test_investigation_handoff_note_persistence_and_legacy_sqlite_migratio
         ).status_code == 404
 
 
+@pytest.mark.asyncio
+async def test_completed_investigation_checkpoint_history_thought_steps_and_baseline_curve(
+    tmp_path: Path,
+) -> None:
+    """Verifies V2 dossier fields (checkpoint_history, thought_steps, baseline_curve) + legacy row compatibility."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+
+    # Add a clean nearby Bengaluru urban station (< 15 km) so post_spatial triggers a real direction pivot
+    peenya_st = reg.require_station("ka_blr_peenya")
+    hebbal_st = StationMetadata(
+        station_id="ka_blr_hebbal",
+        name="Hebbal",
+        city="Bengaluru",
+        district="Bengaluru Urban",
+        lat=13.0358,
+        lon=77.5970,
+        zone_type="traffic",
+        tier="core",
+        authority="KSPCB Regional Office - Bengaluru North",
+    )
+    klb_st = reg.require_station("ka_klb_lbs_nagar")
+    base_region = reg.get_region("karnataka")
+    enriched_reg = RegionRegistry.from_region_config(
+        base_region.model_copy(update={"stations": [peenya_st, hebbal_st, klb_st]})
+    )
+
+    anchor = datetime(2025, 11, 14, 2, 0, tzinfo=UTC)
+    tel_path = tmp_path / "data" / "parquet" / "telemetry.parquet"
+    t_table = pa.table(
+        {
+            "station_id": ["ka_blr_peenya"] * 5 + ["ka_blr_hebbal"] * 3,
+            "ts": [
+                anchor - timedelta(hours=2),
+                anchor - timedelta(hours=1),
+                anchor,
+                anchor + timedelta(hours=6),
+                anchor + timedelta(hours=12),
+                anchor - timedelta(hours=2),
+                anchor - timedelta(hours=1),
+                anchor,
+            ],
+            "pm25": [52.0, 185.0, 248.4, 340.0, 380.0, 34.0, 36.0, 38.0],
+            "pm10": [80.0, 240.0, 318.0, 410.0, 450.0, 62.0, 65.0, 68.0],
+            "no2": [30.0, 52.0, 58.2, 62.0, 64.0, 22.0, 24.0, 25.0],
+            "so2": [9.0, 26.0, 31.4, 35.0, 38.0, 6.0, 6.5, 7.0],
+            "co": [0.8, 1.9, 2.15, 2.4, 2.6, 0.6, 0.65, 0.7],
+            "o3": [18.0, 19.0, 19.0, 24.0, 26.0, 20.0, 21.0, 21.0],
+            "temp_c": [21.0, 20.6, 20.4, 25.0, 27.0, 21.2, 20.8, 20.5],
+            "rh_pct": [62.0, 63.0, 64.0, 52.0, 48.0, 63.0, 64.0, 65.0],
+            "wind_speed_ms": [2.7, 2.8, 2.9, 3.2, 3.4, 2.6, 2.7, 2.8],
+            "wind_dir_deg": [290.0, 291.0, 292.0, 295.0, 296.0, 290.0, 290.0, 291.0],
+            "precip_mm": [0.0] * 8,
+            "blh_m": [360.0, 350.0, 340.0, 720.0, 850.0, 360.0, 350.0, 345.0],
+            "sensor_status": ["ok"] * 8,
+            "data_source": ["seeded_golden"] * 8,
+            "baseline_pm25_median": [46.0] * 5 + [36.0] * 3,
+            "baseline_pm25_iqr": [18.5] * 5 + [14.0] * 3,
+        }
+    )
+    pq.write_table(t_table, tel_path)
+    duck.refresh_views()
+
+    # Run real autonomous investigator (keyless offline mode) with fast offline corroborator stub
+    from app.agents.investigator import run_autonomous_investigation
+
+    async def _fast_offline_corroborator(**_kwargs: object) -> dict[str, object]:
+        return {
+            "citations": [
+                {
+                    "source_type": "news",
+                    "title": "ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ವಲಯದಲ್ಲಿ ರಾತ್ರಿ ಹೊಗೆ ವರದಿ",
+                    "url": "https://example.org/kannada/peenya-boiler-report",
+                    "published_at": "2025-11-14T01:30:00Z",
+                    "language": "kn",
+                    "snippet": "Kannada report of nocturnal boiler plume in Peenya industrial corridor.",
+                    "spatial_relevance": "1.4 km WNW upwind of Peenya",
+                }
+            ],
+            "channel_steps": [],
+            "temporal_dropped_count": 0,
+            "summaries": {},
+            "warnings": [],
+        }
+
+    async def _real_investigator_fast_corrob(
+        *,
+        investigation_id: str,
+        req: CreateInvestigationRequest,
+        registry: RegionRegistry,
+        duckdb_repo: DuckDBRepo,
+        sqlite_repo: SQLiteRepo,
+        emit_event: Callable[[SSEEventEnvelope], Awaitable[None] | None],
+        settings: Settings,
+    ) -> InvestigationDossier:
+        return await run_autonomous_investigation(
+            investigation_id=investigation_id,
+            req=req,
+            registry=registry,
+            duckdb_repo=duckdb_repo,
+            sqlite_repo=sqlite_repo,
+            emit_event=emit_event,
+            settings=settings,
+            external_corroborator=_fast_offline_corroborator,
+        )
+
+    offline_cfg = cfg.model_copy(update={"GEMINI_API_KEY": ""})
+    app = create_app(
+        settings=offline_cfg,
+        registry=enriched_reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_real_investigator_fast_corrob,
+        auto_seed=False,
+    )
+
+    cutoff_iso = "2025-11-14T02:00:00Z"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        r_create = await client.post(
+            "/api/investigations",
+            json={
+                "region_id": "karnataka",
+                "station_id": "ka_blr_peenya",
+                "anomaly_id": "anom_ka_blr_peenya_20251114T0200Z",
+                "pollutant": "pm25",
+                "operating_mode": "strict_replay",
+                "anchor_ts": cutoff_iso,
+            },
+        )
+        assert r_create.status_code == 202
+        created = r_create.json()
+        inv_id = created["investigation_id"]
+
+        # Drain SSE stream until dossier_ready
+        async with client.stream("GET", created["stream_url"]) as stream_resp:
+            assert stream_resp.status_code == 200
+            async for _ in stream_resp.aiter_lines():
+                pass
+
+        r_detail = await client.get(f"/api/investigations/{inv_id}")
+        assert r_detail.status_code == 200
+        detail = r_detail.json()
+        assert detail["status"] == "completed"
+        dossier = detail["dossier"]
+        assert dossier is not None
+
+        # 1. checkpoint_history: exact 3 ordered steps with integer deltas_pct & pivot_triggered
+        cp_hist = dossier["checkpoint_history"]
+        assert len(cp_hist) == 3
+        assert [c["step_index"] for c in cp_hist] == [1, 2, 3]
+        assert [c["short_label"] for c in cp_hist] == [
+            "1. Initial",
+            "2. Wind Check",
+            "3. Final",
+        ]
+        assert all(v == 0 for v in cp_hist[0]["deltas_pct"].values())
+        assert cp_hist[0]["pivot_triggered"] is False
+        assert cp_hist[1]["pivot_triggered"] is True
+        assert cp_hist[2]["pivot_triggered"] is True
+        assert cp_hist[1]["deltas_pct"]["localized_upwind_source"] > 0
+        assert cp_hist[1]["deltas_pct"]["regional_or_festival_plume"] < 0
+
+        # 2. thought_steps: ordered plain-spoken cards grounded in real citations
+        t_steps = dossier["thought_steps"]
+        assert len(t_steps) >= 3
+        assert [s["step_number"] for s in t_steps] == list(range(1, len(t_steps) + 1))
+        valid_cits = {c["citation_id"] for c in dossier["citations"]}
+        for step in t_steps:
+            assert step["question"]
+            assert step["checked_summary"]
+            assert step["probability_update"]
+            assert set(step["citation_ids"]).issubset(valid_cits)
+
+        # 3. baseline_curve: trajectory <= anchor_ts with IST labels & real baseline_pm25 (no > T leak!)
+        b_curve = dossier["baseline_curve"]
+        assert len(b_curve) == 3
+        assert [pt["ts"] for pt in b_curve] == [
+            "2025-11-14T00:00:00Z",
+            "2025-11-14T01:00:00Z",
+            "2025-11-14T02:00:00Z",
+        ]
+        assert [pt["label_ist"] for pt in b_curve] == ["05:30", "06:30", "07:30"]
+        assert [pt["actual_pm25"] for pt in b_curve] == [52.0, 185.0, 248.4]
+        assert [pt["baseline_pm25"] for pt in b_curve] == [46.0, 46.0, 46.0]
+
+        # 4. Backwards compatibility: legacy persisted dossier_json lacking V2 keys deserializes cleanly
+        legacy_inv = sql.create_investigation(
+            investigation_id="inv_legacy_pre_v2",
+            station_id="ka_blr_peenya",
+            operating_mode="past_date",
+            anchor_ts=cutoff_iso,
+            window_start_ts="2025-11-12T02:00:00Z",
+            window_end_ts="2025-11-15T02:00:00Z",
+            lead_model_used="gemini-4-neon",
+        )
+        legacy_dossier_no_v2 = {
+            k: v
+            for k, v in dossier.items()
+            if k not in {"checkpoint_history", "thought_steps", "baseline_curve"}
+        }
+        sql.complete_investigation(legacy_inv["investigation_id"], legacy_dossier_no_v2)
+        r_legacy = await client.get("/api/investigations/inv_legacy_pre_v2")
+        assert r_legacy.status_code == 200
+        leg_dos = r_legacy.json()["dossier"]
+        assert leg_dos["checkpoint_history"] == []
+        assert leg_dos["thought_steps"] == []
+        assert leg_dos["baseline_curve"] == []
+
+
+
 
