@@ -47,6 +47,7 @@ from app.schemas import (
     PrecedentEpisodeItem,
     PrecedentListResponse,
     ProvenanceTier,
+    PublicConfigResponse,
     RunErrorPayload,
     RunStartedPayload,
     SSEEventEnvelope,
@@ -75,6 +76,7 @@ def _redact_secrets(message: str, cfg: Settings) -> str:
         cfg.YOUTUBE_API_KEY,
         cfg.OPENAQ_API_KEY,
         cfg.DATA_GOV_IN_API_KEY,
+        cfg.GOOGLE_MAPS_API_KEY,
         cfg.VITE_GOOGLE_MAPS_API_KEY,
     ):
         if secret and len(secret.strip()) >= 6:
@@ -506,6 +508,17 @@ def create_app(
         allow_headers=["*"],
         expose_headers=["Content-Disposition"],
     )
+
+    # ------------------------------------------------------------------
+    # 0. GET /api/public-config (Runtime Browser-Safe Public Config Only)
+    # ------------------------------------------------------------------
+
+    @app.get("/api/public-config", response_model=PublicConfigResponse)
+    async def get_public_config() -> PublicConfigResponse:
+        return PublicConfigResponse(
+            region_id=cfg.DEFAULT_REGION_ID,
+            google_maps_api_key=cfg.effective_google_maps_api_key,
+        )
 
     # ------------------------------------------------------------------
     # 1. GET /api/health

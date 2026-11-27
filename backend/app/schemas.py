@@ -354,6 +354,11 @@ class SSEEventEnvelope(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+class PublicConfigResponse(BaseModel):
+    region_id: str
+    google_maps_api_key: str = ""
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok", "degraded"] = "ok"
     region_id: str

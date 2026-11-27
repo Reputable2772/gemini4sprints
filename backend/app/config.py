@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     GEMINI_SUBAGENT_MODEL: str = "gemini-4-hydrogen"
     GEMINI_DECISION_MODEL: str = "gemini-decision-1"
 
+    GOOGLE_MAPS_API_KEY: str = ""
     VITE_GOOGLE_MAPS_API_KEY: str = ""
     GOOGLE_CSE_API_KEY: str = ""
     GOOGLE_CSE_CX: str = ""
@@ -71,8 +72,13 @@ class Settings(BaseSettings):
         return bool(self.GEMINI_API_KEY.strip())
 
     @property
+    def effective_google_maps_api_key(self) -> str:
+        """Return canonical runtime `GOOGLE_MAPS_API_KEY`, falling back to `VITE_GOOGLE_MAPS_API_KEY`."""
+        return self.GOOGLE_MAPS_API_KEY.strip() or self.VITE_GOOGLE_MAPS_API_KEY.strip()
+
+    @property
     def maps_configured(self) -> bool:
-        return bool(self.VITE_GOOGLE_MAPS_API_KEY.strip())
+        return bool(self.effective_google_maps_api_key)
 
 
 @lru_cache(maxsize=1)

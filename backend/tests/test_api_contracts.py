@@ -50,6 +50,7 @@ def _seed_test_environment(tmp_path: Path) -> tuple[Settings, RegionRegistry, Du
 
     cfg = Settings(
         GEMINI_API_KEY="test_dummy_key_not_logged",
+        GOOGLE_MAPS_API_KEY="",
         VITE_GOOGLE_MAPS_API_KEY="",
         DATA_DIR=data_dir,
         REGIONS_DIR=tmp_path / "regions",
@@ -746,4 +747,90 @@ async def test_runner_error_redacts_secrets_and_emits_run_error_sse(
         detail = (await client.get(f"/api/investigations/{created['investigation_id']}")).json()
         assert detail["status"] == "failed"
         assert cfg.GEMINI_API_KEY not in (detail["error_message"] or "")
+
+
+@pytest.mark.asyncio
+async def test_public_config_serves_maps_key_without_leaking_backend_secrets(
+    tmp_path: Path,
+) -> None:
+    """Verifies GET /api/public-config exposes ONLY region_id + google_maps_api_key and zero backend secrets."""
+    base_cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+
+    secret_gemini = "AIzaSySecretGeminiBackendOnlyKey999"
+    secret_youtube = "AIzaSySecretYoutubeBackendOnlyKey888"
+    secret_cse = "AIzaSySecretCustomSearchBackendKey777"
+    secret_openaq = "openaq_private_server_token_666"
+    secret_datagov = "datagov_private_server_token_555"
+    public_maps_key = "AIzaSyPublicReferrerLockedMapsKey111"
+    legacy_vite_maps_key = "AIzaSyLegacyViteFallbackMapsKey222"
+
+    # 1. Canonical GOOGLE_MAPS_API_KEY takes precedence and never leaks server-side keys
+    cfg_canonical = base_cfg.model_copy(
+        update={
+            "GEMINI_API_KEY": secret_gemini,
+            "YOUTUBE_API_KEY": secret_youtube,
+            "GOOGLE_CSE_API_KEY": secret_cse,
+            "GOOGLE_CSE_CX": "cx_private_id",
+            "OPENAQ_API_KEY": secret_openaq,
+            "DATA_GOV_IN_API_KEY": secret_datagov,
+            "GOOGLE_MAPS_API_KEY": public_maps_key,
+            "VITE_GOOGLE_MAPS_API_KEY": legacy_vite_maps_key,
+        }
+    )
+    app_canonical = create_app(
+        settings=cfg_canonical,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_canonical),
+        base_url="http://testserver",
+    ) as client:
+        r_pub = await client.get("/api/public-config")
+        assert r_pub.status_code == 200
+        pub_body = r_pub.json()
+        assert set(pub_body.keys()) == {"region_id", "google_maps_api_key"}
+        assert pub_body["region_id"] == "karnataka"
+        assert pub_body["google_maps_api_key"] == public_maps_key
+
+        raw_text = r_pub.text
+        for forbidden_secret in (
+            secret_gemini,
+            secret_youtube,
+            secret_cse,
+            secret_openaq,
+            secret_datagov,
+            legacy_vite_maps_key,
+        ):
+            assert forbidden_secret not in raw_text
+
+        r_health = await client.get("/api/health")
+        assert r_health.status_code == 200
+        assert r_health.json()["maps_configured"] is True
+
+    # 2. Legacy VITE_GOOGLE_MAPS_API_KEY fallback works when GOOGLE_MAPS_API_KEY is empty
+    cfg_legacy = cfg_canonical.model_copy(update={"GOOGLE_MAPS_API_KEY": "   "})
+    app_legacy = create_app(
+        settings=cfg_legacy,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app_legacy),
+        base_url="http://testserver",
+    ) as client:
+        r_pub_legacy = await client.get("/api/public-config")
+        assert r_pub_legacy.status_code == 200
+        assert r_pub_legacy.json() == {
+            "region_id": "karnataka",
+            "google_maps_api_key": legacy_vite_maps_key,
+        }
+        assert (await client.get("/api/health")).json()["maps_configured"] is True
+
 
