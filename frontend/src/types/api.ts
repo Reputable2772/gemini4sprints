@@ -280,7 +280,7 @@ export interface InvestigationDossier {
   direction_pivots: DirectionPivotPayload[];
   spatial_summary: SpatialSummary;
   measurement_summary: MeasurementSummary;
-  matched_precedents: Array<Partial<PrecedentEpisodeItem> & Record<string, unknown>>;
+  matched_precedents: Array<Partial<PrecedentEpisodeItem>>;
   citations: CitationItem[];
   unresolved_questions: string[];
   tool_warnings: string[];
@@ -353,9 +353,13 @@ export interface StationInspectorResponse {
   name: string;
   city: string;
   district: string;
+  lat?: number;
+  lon?: number;
   zone_type: ZoneType;
   tier: StationTier;
   authority: string;
+  operating_mode?: OperatingMode;
+  effective_ts?: string | null;
   latest_ts: string | null;
   pm25: number | null;
   pm10: number | null;
@@ -363,12 +367,15 @@ export interface StationInspectorResponse {
   so2: number | null;
   co: number | null;
   o3: number | null;
+  temp_c?: number | null;
   wind_speed_ms: number | null;
   wind_dir_deg: number | null;
   wind_cardinal: string | null;
   wind_display: string;
   rh_pct: number | null;
   blh_m: number | null;
+  baseline_pm25?: number | null;
+  pm25_pm10_ratio?: number | null;
   sensor_status: SensorStatus | string;
   severity: SeverityLevel;
   active_anomaly_id: string | null;
@@ -632,14 +639,3 @@ export interface InvestigationDetailResponse {
   handoff_dispatched_at?: string | null;
 }
 
-export interface GoldenScenarioPreset {
-  id: string;
-  shortTitle: string;
-  subtitle: string;
-  badge: string;
-  station_id: string;
-  anomaly_id: string | null;
-  anchor_ts: string;
-  operating_mode: OperatingMode;
-  accent: 'amber' | 'cyan' | 'violet' | 'emerald' | 'slate';
-}

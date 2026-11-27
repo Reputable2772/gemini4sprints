@@ -1,35 +1,37 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Flame, RefreshCw } from 'lucide-react';
 import {
   createInvestigation,
   fetchAnomalies,
-  fetchHealth,
-  fetchPrecedents,
+  fetchInvestigationDetail,
   fetchPublicConfig,
+  fetchStationDayRibbon,
+  fetchStationInspector,
   fetchStations,
   fetchStationTimeseries,
   pinInvestigation,
 } from './api/client';
-import DossierView from './components/DossierView';
-import InvestigationTimeline from './components/InvestigationTimeline';
-import KarnatakaMap from './components/KarnatakaMap';
-import ModeToolbar, {
+import ActiveInvestigationView from './components/ActiveInvestigationView';
+import FinalBriefView from './components/FinalBriefView';
+import HistoryScrubberBar, {
   computeEffectiveWindowBounds,
   DEFAULT_PAST_DATE_WINDOW,
+  formatIstDateInput,
   type TemporalWindowOverride,
-} from './components/ModeToolbar';
-import TelemetryCharts from './components/TelemetryCharts';
+} from './components/HistoryScrubberBar';
+import SituationalMapView from './components/SituationalMapView';
+import TopBar from './components/TopBar';
 import { useInvestigationStream } from './hooks/useInvestigationStream';
 import type {
   AnomalyItem,
-  GoldenScenarioPreset,
-  HealthResponse,
   MapDefaultCenter,
   OperatingMode,
-  PrecedentEpisodeItem,
   PublicConfigResponse,
+  StationDayRibbonResponse,
+  StationInspectorResponse,
   StationListItem,
-  StationTimeseriesResponse,
+  ThemeMode,
+  TimeseriesPoint,
+  VayuViewStage,
 } from './types/api';
 
 /**
@@ -54,192 +56,129 @@ export function resolveRuntimeMapsApiKey(
   return (viteDevFallbackKey || '').trim();
 }
 
-const FALLBACK_STATIONS: StationListItem[] = [
-  {
-    station_id: 'ka_blr_peenya',
-    name: 'Peenya',
-    city: 'Bengaluru',
-    district: 'Bengaluru Urban',
-    lat: 13.027,
-    lon: 77.494,
-    zone_type: 'industrial',
-    tier: 'core',
-    authority: 'KSPCB Regional Office - Peenya & BBMP Dasarahalli Zone',
-    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
-    latest_ts: '2025-11-14T02:00:00Z',
-    latest_pm25: 248.4,
-    latest_pm10: 318.0,
-    latest_wind_speed_ms: 2.9,
-    latest_wind_dir_deg: 292.0,
-    latest_rh_pct: 64.0,
-    sensor_status: 'ok',
-    severity: 'extreme',
-    active_anomaly_id: 'anom_ka_blr_peenya_20251114T0200Z',
-  },
-  {
-    station_id: 'ka_blr_sanegurava',
-    name: 'Sanegurava Halli',
-    city: 'Bengaluru',
-    district: 'Bengaluru Urban',
-    lat: 12.991,
-    lon: 77.534,
-    zone_type: 'residential',
-    tier: 'core',
-    authority: 'KSPCB Bengaluru West',
-    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
-    latest_ts: '2025-11-14T02:00:00Z',
-    latest_pm25: 36.2,
-    latest_pm10: 74.0,
-    latest_wind_speed_ms: 2.8,
-    latest_wind_dir_deg: 290.0,
-    latest_rh_pct: 65.0,
-    sensor_status: 'ok',
-    severity: 'normal',
-    active_anomaly_id: null,
-  },
-  {
-    station_id: 'ka_blr_hebbal',
-    name: 'Hebbal',
-    city: 'Bengaluru',
-    district: 'Bengaluru Urban',
-    lat: 13.0358,
-    lon: 77.597,
-    zone_type: 'traffic',
-    tier: 'core',
-    authority: 'KSPCB Bengaluru North',
-    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
-    latest_ts: '2025-11-14T02:00:00Z',
-    latest_pm25: 41.0,
-    latest_pm10: 82.5,
-    latest_wind_speed_ms: 2.7,
-    latest_wind_dir_deg: 295.0,
-    latest_rh_pct: 66.0,
-    sensor_status: 'ok',
-    severity: 'normal',
-    active_anomaly_id: null,
-  },
-  {
-    station_id: 'ka_blr_btm',
-    name: 'BTM Layout',
-    city: 'Bengaluru',
-    district: 'Bengaluru Urban',
-    lat: 12.9135,
-    lon: 77.5951,
-    zone_type: 'residential',
-    tier: 'core',
-    authority: 'KSPCB Bengaluru South',
-    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
-    latest_ts: '2025-11-14T02:00:00Z',
-    latest_pm25: 44.5,
-    latest_pm10: 88.0,
-    latest_wind_speed_ms: 2.4,
-    latest_wind_dir_deg: 288.0,
-    latest_rh_pct: 67.0,
-    sensor_status: 'ok',
-    severity: 'normal',
-    active_anomaly_id: null,
-  },
-  {
-    station_id: 'ka_klb_lbs_nagar',
-    name: 'Lal Bahadur Shastri Nagar',
-    city: 'Kalaburagi',
-    district: 'Kalaburagi',
-    lat: 17.3297,
-    lon: 76.8343,
-    zone_type: 'residential',
-    tier: 'core',
-    authority: 'KSPCB Regional Office - Kalaburagi',
-    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
-    latest_ts: '2025-11-14T02:00:00Z',
-    latest_pm25: 52.0,
-    latest_pm10: 96.0,
-    latest_wind_speed_ms: 1.1,
-    latest_wind_dir_deg: 75.0,
-    latest_rh_pct: 78.0,
-    sensor_status: 'ok',
-    severity: 'moderate',
-    active_anomaly_id: null,
-  },
-];
+function getInitialTheme(): ThemeMode {
+  if (typeof window === 'undefined') return 'light';
+  try {
+    return window.localStorage.getItem('vayudrishti-theme') === 'dark' ? 'dark' : 'light';
+  } catch {
+    return 'light';
+  }
+}
 
 export function App() {
-  const [operatingMode, setOperatingMode] = useState<OperatingMode>('past_date');
-  const [selectedStationId, setSelectedStationId] = useState<string>('ka_blr_peenya');
-  const [selectedAnomalyId, setSelectedAnomalyId] = useState<string | null>(
-    'anom_ka_blr_peenya_20251114T0200Z',
+  const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
+  const [activeView, setActiveView] = useState<VayuViewStage>('map');
+
+  const [operatingMode, setOperatingMode] = useState<OperatingMode>('live');
+  const [lastHistorySubMode, setLastHistorySubMode] = useState<'past_date' | 'strict_replay'>(
+    'past_date',
   );
-  const [anchorTs, setAnchorTs] = useState<string>('2025-11-14T02:00:00Z');
+  const [anchorTs, setAnchorTs] = useState<string>('');
   const [windowOverride, setWindowOverride] = useState<TemporalWindowOverride>(
     DEFAULT_PAST_DATE_WINDOW,
   );
 
   const [publicConfig, setPublicConfig] = useState<PublicConfigResponse | null>(null);
   const [publicConfigSettled, setPublicConfigSettled] = useState<boolean>(false);
-  const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [stations, setStations] = useState<StationListItem[]>(FALLBACK_STATIONS);
+
+  const [stations, setStations] = useState<StationListItem[]>([]);
+  const [regionDisplayName, setRegionDisplayName] = useState<string>('Karnataka');
   const [defaultCenter, setDefaultCenter] = useState<MapDefaultCenter>({
     lat: 14.5204,
     lon: 75.7224,
     zoom: 7,
   });
+  const [latestNetworkTs, setLatestNetworkTs] = useState<string>('');
+  const [isLoadingNetwork, setIsLoadingNetwork] = useState<boolean>(true);
+  const [networkError, setNetworkError] = useState<string | null>(null);
+
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([]);
-  const [precedents, setPrecedents] = useState<PrecedentEpisodeItem[]>([]);
-  const [timeseries, setTimeseries] = useState<StationTimeseriesResponse | null>(null);
-  const [isLoadingTimeseries, setIsLoadingTimeseries] = useState<boolean>(false);
-  const [apiBanner, setApiBanner] = useState<string | null>(null);
+  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
+  const [selectedAnomalyId, setSelectedAnomalyId] = useState<string | null>(null);
+
+  const [inspector, setInspector] = useState<StationInspectorResponse | null>(null);
+  const [isLoadingInspector, setIsLoadingInspector] = useState<boolean>(false);
+  const [inspectorError, setInspectorError] = useState<string | null>(null);
+
+  const [dayRibbon, setDayRibbon] = useState<StationDayRibbonResponse | null>(null);
+  const [timeseriesPoints, setTimeseriesPoints] = useState<TimeseriesPoint[]>([]);
 
   const [activeInvestigationId, setActiveInvestigationId] = useState<string | null>(null);
   const [activeStreamUrl, setActiveStreamUrl] = useState<string | null>(null);
   const [isLaunchingRun, setIsLaunchingRun] = useState<boolean>(false);
   const [isPinning, setIsPinning] = useState<boolean>(false);
+  const [persistedHandoffNote, setPersistedHandoffNote] = useState<string | null>(null);
+  const [persistedHandoffAt, setPersistedHandoffAt] = useState<string | null>(null);
+  const [uiBannerError, setUiBannerError] = useState<string | null>(null);
 
   const stream = useInvestigationStream(activeInvestigationId, {
     streamUrl: activeStreamUrl,
   });
 
-  const asOfQueryParam = operatingMode === 'live' ? null : anchorTs;
+  // Sync `.dark` class on `<html>` whenever theme changes
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem('vayudrishti-theme', theme);
+      } catch {
+        // Ignore storage quota / privacy mode restrictions
+      }
+    }
+  }, [theme]);
 
-  // Load runtime public config, regional network stations, flagged anomalies, precedents, and health
+  const asOfQueryParam = operatingMode === 'live' ? null : anchorTs || null;
+
+  // Load runtime public config, government sensor network, and detected anomalies (zero fake fallbacks)
   const refreshNetworkData = useCallback(async () => {
-    const [publicConfigRes, healthRes, stationsRes, anomaliesRes, precedentsRes] =
-      await Promise.allSettled([
-        fetchPublicConfig(),
-        fetchHealth(),
-        fetchStations({
-          region_id: 'karnataka',
-          mode: operatingMode,
-          as_of_ts: asOfQueryParam,
-        }),
-        fetchAnomalies({
-          region_id: 'karnataka',
-          mode: operatingMode,
-          as_of_ts: asOfQueryParam,
-          limit: 50,
-        }),
-        fetchPrecedents({
-          region_id: 'karnataka',
-          mode: operatingMode,
-          as_of_ts: asOfQueryParam,
-          limit: 50,
-        }),
-      ]);
+    setIsLoadingNetwork(true);
+    setNetworkError(null);
+
+    const [publicConfigRes, stationsRes, anomaliesRes] = await Promise.allSettled([
+      fetchPublicConfig(),
+      fetchStations({
+        region_id: 'karnataka',
+        mode: operatingMode,
+        as_of_ts: asOfQueryParam,
+      }),
+      fetchAnomalies({
+        region_id: 'karnataka',
+        mode: operatingMode,
+        as_of_ts: asOfQueryParam,
+        limit: 50,
+      }),
+    ]);
 
     if (publicConfigRes.status === 'fulfilled') {
       setPublicConfig(publicConfigRes.value);
     }
     setPublicConfigSettled(true);
 
-    if (healthRes.status === 'fulfilled') {
-      setHealth(healthRes.value);
-    }
-
-    if (stationsRes.status === 'fulfilled' && stationsRes.value.stations.length > 0) {
-      setStations(stationsRes.value.stations);
-      setDefaultCenter(stationsRes.value.default_center);
-      setApiBanner(null);
-    } else if (stationsRes.status === 'rejected') {
-      setApiBanner(
-        'Backend API (/api/*) not yet reachable — rendering embedded Karnataka station preview until FastAPI starts.',
+    if (stationsRes.status === 'fulfilled') {
+      const nextStations = stationsRes.value.stations;
+      setStations(nextStations);
+      if (stationsRes.value.display_name) {
+        setRegionDisplayName(stationsRes.value.display_name);
+      }
+      if (stationsRes.value.default_center) {
+        setDefaultCenter(stationsRes.value.default_center);
+      }
+      const discoveredTs =
+        stationsRes.value.as_of_ts ||
+        nextStations.find((s) => Boolean(s.latest_ts))?.latest_ts ||
+        '';
+      if (discoveredTs) {
+        setLatestNetworkTs((prev) => prev || discoveredTs);
+      }
+      setNetworkError(null);
+    } else {
+      setStations([]);
+      setNetworkError(
+        stationsRes.reason instanceof Error
+          ? stationsRes.reason.message
+          : 'Could not load air-quality monitoring stations from /api/stations.',
       );
     }
 
@@ -247,52 +186,185 @@ export function App() {
       setAnomalies(anomaliesRes.value.anomalies);
     }
 
-    if (precedentsRes.status === 'fulfilled') {
-      setPrecedents(precedentsRes.value.precedents);
-    }
+    setIsLoadingNetwork(false);
   }, [operatingMode, asOfQueryParam]);
 
   useEffect(() => {
     void refreshNetworkData();
   }, [refreshNetworkData]);
 
-  // Load station multi-pollutant timeseries whenever station, mode, or anchor timestamp changes
+  // Support opening a saved investigation directly if `?investigation=<id>` is in URL
   useEffect(() => {
-    if (!selectedStationId) return undefined;
+    if (typeof window === 'undefined') return;
+    const invParam = new URLSearchParams(window.location.search).get('investigation');
+    if (!invParam) return;
+    fetchInvestigationDetail(invParam)
+      .then((detail) => {
+        setSelectedStationId(detail.station_id);
+        setOperatingMode(detail.operating_mode);
+        setAnchorTs(detail.anchor_ts);
+        setPersistedHandoffNote(detail.handoff_note ?? null);
+        setPersistedHandoffAt(detail.handoff_dispatched_at ?? null);
+        setActiveInvestigationId(detail.investigation_id);
+        stream.hydrateFromDetail(detail);
+        setActiveView(detail.dossier ? 'brief' : 'investigation');
+      })
+      .catch(() => {
+        // Ignore invalid query param
+      });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Load Station Inspector readings & matched precedents whenever a station is selected
+  useEffect(() => {
+    if (!selectedStationId) {
+      setInspector(null);
+      setInspectorError(null);
+      return undefined;
+    }
+
     let cancelled = false;
-    setIsLoadingTimeseries(true);
+    setIsLoadingInspector(true);
+    setInspectorError(null);
 
-    const anchorMs = Date.parse(anchorTs);
-    const computedStart = !Number.isNaN(anchorMs)
-      ? new Date(anchorMs - 7 * 24 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
-      : null;
-
-    fetchStationTimeseries(selectedStationId, {
-      start_ts: operatingMode === 'live' ? null : computedStart,
-      end_ts: operatingMode === 'live' ? null : anchorTs,
+    fetchStationInspector(selectedStationId, {
       mode: operatingMode,
       as_of_ts: asOfQueryParam,
     })
       .then((res) => {
         if (!cancelled) {
-          setTimeseries(res);
+          setInspector(res);
+          setInspectorError(null);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!cancelled) {
-          setTimeseries(null);
+          setInspector(null);
+          setInspectorError(
+            err instanceof Error
+              ? err.message
+              : 'Could not load detailed readings for this monitor.',
+          );
         }
       })
       .finally(() => {
         if (!cancelled) {
-          setIsLoadingTimeseries(false);
+          setIsLoadingInspector(false);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [selectedStationId, anchorTs, operatingMode, asOfQueryParam]);
+  }, [selectedStationId, operatingMode, asOfQueryParam]);
+
+  // Load 24-hour IST History Day Ribbon whenever History mode is active
+  const ribbonStationId =
+    selectedStationId ??
+    stream.runInfo?.station_id ??
+    anomalies[0]?.station_id ??
+    stations[0]?.station_id ??
+    null;
+
+  const selectedIstDate = anchorTs ? formatIstDateInput(anchorTs) : null;
+
+  useEffect(() => {
+    if (operatingMode === 'live' || !ribbonStationId) {
+      setDayRibbon(null);
+      return undefined;
+    }
+
+    let cancelled = false;
+    fetchStationDayRibbon(ribbonStationId, {
+      date: selectedIstDate || null,
+      mode: operatingMode,
+      as_of_ts: operatingMode === 'strict_replay' ? anchorTs || null : null,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setDayRibbon(res);
+        // If anchorTs was empty on first entry into History, snap to a spike or latest hour on that date
+        if (!anchorTs && res.hours.length > 0) {
+          const spikeSlot =
+            [...res.hours].reverse().find((h) => h.has_spike && !h.is_locked_future) ??
+            [...res.hours].reverse().find((h) => h.pm25 !== null) ??
+            res.hours[0];
+          if (spikeSlot?.anchor_ts) {
+            setAnchorTs(spikeSlot.anchor_ts);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDayRibbon(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [operatingMode, ribbonStationId, selectedIstDate, anchorTs]);
+
+  // Hydrate persisted handoff note & backup timeseries once an investigation completes
+  useEffect(() => {
+    if (!activeInvestigationId || stream.connectionState !== 'completed') {
+      return undefined;
+    }
+    let cancelled = false;
+
+    fetchInvestigationDetail(activeInvestigationId)
+      .then((detail) => {
+        if (cancelled) return;
+        setPersistedHandoffNote(detail.handoff_note ?? null);
+        setPersistedHandoffAt(detail.handoff_dispatched_at ?? null);
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+
+    const targetSt = selectedStationId ?? stream.runInfo?.station_id;
+    const targetAnchor = stream.runInfo?.anchor_ts ?? anchorTs ?? latestNetworkTs;
+    if (
+      targetSt &&
+      targetAnchor &&
+      (!stream.dossier?.baseline_curve || stream.dossier.baseline_curve.length === 0)
+    ) {
+      const endMs = Date.parse(targetAnchor);
+      const startIso = !Number.isNaN(endMs)
+        ? new Date(endMs - 24 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+        : null;
+      fetchStationTimeseries(targetSt, {
+        start_ts: startIso,
+        end_ts: targetAnchor,
+        mode: operatingMode,
+        as_of_ts: operatingMode === 'live' ? null : targetAnchor,
+      })
+        .then((tsRes) => {
+          if (!cancelled) {
+            setTimeseriesPoints(tsRes.points);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setTimeseriesPoints([]);
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeInvestigationId,
+    stream.connectionState,
+    stream.dossier?.baseline_curve,
+    stream.runInfo?.station_id,
+    stream.runInfo?.anchor_ts,
+    selectedStationId,
+    anchorTs,
+    latestNetworkTs,
+    operatingMode,
+  ]);
 
   const googleMapsApiKey = useMemo(
     () => resolveRuntimeMapsApiKey(publicConfig, publicConfigSettled),
@@ -300,80 +372,100 @@ export function App() {
   );
 
   const selectedStation = useMemo(
-    () =>
-      stations.find((s) => s.station_id === selectedStationId) ?? {
-        station_id: selectedStationId,
-        name: selectedStationId,
-        city: 'Karnataka',
-        district: 'Karnataka',
-        lat: 13.027,
-        lon: 77.494,
-        zone_type: 'industrial' as const,
-        tier: 'core' as const,
-        authority: 'KSPCB Regional Office',
-        monitored_pollutants: ['pm25' as const],
-        latest_ts: anchorTs,
-        latest_pm25: null,
-        latest_pm10: null,
-        latest_wind_speed_ms: null,
-        latest_wind_dir_deg: null,
-        latest_rh_pct: null,
-        sensor_status: 'ok',
-        severity: 'normal' as const,
-        active_anomaly_id: null,
-      },
-    [stations, selectedStationId, anchorTs],
+    () => (selectedStationId ? stations.find((s) => s.station_id === selectedStationId) ?? null : null),
+    [stations, selectedStationId],
   );
+
+  const handleSelectLiveMode = useCallback(() => {
+    setOperatingMode('live');
+    setUiBannerError(null);
+  }, []);
+
+  const handleSelectHistoryMode = useCallback(() => {
+    if (operatingMode !== 'live') return;
+    const fallbackHistoryAnchor =
+      anchorTs ||
+      anomalies[0]?.peak_ts ||
+      inspector?.latest_ts ||
+      selectedStation?.latest_ts ||
+      latestNetworkTs ||
+      new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+    setAnchorTs(fallbackHistoryAnchor);
+    setOperatingMode(lastHistorySubMode);
+    setUiBannerError(null);
+  }, [
+    operatingMode,
+    anchorTs,
+    anomalies,
+    inspector?.latest_ts,
+    selectedStation?.latest_ts,
+    latestNetworkTs,
+    lastHistorySubMode,
+  ]);
+
+  const handleHistorySubModeChange = useCallback((nextMode: OperatingMode) => {
+    if (nextMode === 'past_date' || nextMode === 'strict_replay') {
+      setLastHistorySubMode(nextMode);
+    }
+    setOperatingMode(nextMode);
+  }, []);
 
   const handleSelectStation = useCallback(
     (stationId: string) => {
       setSelectedStationId(stationId);
+      setUiBannerError(null);
       const st = stations.find((item) => item.station_id === stationId);
       if (st?.active_anomaly_id) {
         setSelectedAnomalyId(st.active_anomaly_id);
-        const matchingAnomaly = anomalies.find((a) => a.anomaly_id === st.active_anomaly_id);
-        if (matchingAnomaly?.peak_ts && operatingMode !== 'live') {
-          setAnchorTs(matchingAnomaly.peak_ts);
-        }
       } else {
         setSelectedAnomalyId(null);
       }
     },
-    [stations, anomalies, operatingMode],
+    [stations],
   );
 
-  const handleSelectScenario = useCallback((preset: GoldenScenarioPreset) => {
-    setOperatingMode(preset.operating_mode);
-    setSelectedStationId(preset.station_id);
-    setSelectedAnomalyId(preset.anomaly_id);
-    setAnchorTs(preset.anchor_ts);
-    if (preset.operating_mode === 'past_date') {
-      setWindowOverride(DEFAULT_PAST_DATE_WINDOW);
-    }
-  }, []);
-
-  const handleSelectAnomalyCard = useCallback((anom: AnomalyItem) => {
+  const handleSelectNotableSpike = useCallback((anom: AnomalyItem) => {
     setSelectedStationId(anom.station_id);
     setSelectedAnomalyId(anom.anomaly_id);
     setAnchorTs(anom.peak_ts);
+    setOperatingMode((curr) => (curr === 'live' ? 'past_date' : curr));
+    setActiveView('map');
   }, []);
 
   const handleInspectPrecedentDate = useCallback((stationId: string, episodeTs: string) => {
     setOperatingMode('past_date');
+    setLastHistorySubMode('past_date');
     setSelectedStationId(stationId);
     setSelectedAnomalyId(null);
     setAnchorTs(episodeTs);
+    setActiveView('map');
   }, []);
 
-  const handleRunInvestigation = useCallback(async () => {
-    if (!selectedStationId || isLaunchingRun) return;
+  const handleInvestigateCause = useCallback(async () => {
+    const targetStationId = selectedStationId ?? stream.runInfo?.station_id;
+    if (!targetStationId || isLaunchingRun) return;
+
     setIsLaunchingRun(true);
-    setApiBanner(null);
+    setUiBannerError(null);
+    setPersistedHandoffNote(null);
+    setPersistedHandoffAt(null);
+    setTimeseriesPoints([]);
+
+    const effectiveAnchor =
+      operatingMode === 'live'
+        ? inspector?.latest_ts ||
+          selectedStation?.latest_ts ||
+          latestNetworkTs ||
+          new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
+        : anchorTs ||
+          inspector?.latest_ts ||
+          latestNetworkTs ||
+          new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 
     try {
       const bounds = computeEffectiveWindowBounds(
         operatingMode,
-        anchorTs,
+        effectiveAnchor,
         windowOverride,
       );
       const isDefaultPastWindow =
@@ -382,207 +474,222 @@ export function App() {
 
       const created = await createInvestigation({
         region_id: 'karnataka',
-        station_id: selectedStationId,
+        station_id: targetStationId,
         anomaly_id: selectedAnomalyId,
         pollutant: 'pm25',
         operating_mode: operatingMode,
-        anchor_ts: anchorTs,
+        anchor_ts: effectiveAnchor,
         window_start_ts:
           operatingMode === 'past_date' && !isDefaultPastWindow
             ? bounds.windowStartTs
             : null,
         window_end_ts:
           operatingMode === 'strict_replay'
-            ? anchorTs
+            ? effectiveAnchor
             : operatingMode === 'past_date' && !isDefaultPastWindow
               ? bounds.windowEndTs
               : null,
       });
 
+      setAnchorTs(created.anchor_ts);
       setActiveStreamUrl(created.stream_url);
       setActiveInvestigationId(created.investigation_id);
+      setActiveView('investigation');
     } catch (err) {
-      setApiBanner(
+      setUiBannerError(
         err instanceof Error
-          ? `Could not start investigation: ${err.message}`
-          : 'Could not start autonomous investigation.',
+          ? `Could not start cause investigation: ${err.message}`
+          : 'Could not start cause investigation.',
       );
     } finally {
       setIsLaunchingRun(false);
     }
   }, [
     selectedStationId,
-    selectedAnomalyId,
+    stream.runInfo?.station_id,
+    isLaunchingRun,
     operatingMode,
+    inspector?.latest_ts,
+    selectedStation?.latest_ts,
+    latestNetworkTs,
     anchorTs,
     windowOverride,
-    isLaunchingRun,
+    selectedAnomalyId,
   ]);
 
   const handlePinToCasebook = useCallback(async () => {
     if (!activeInvestigationId || isPinning) return;
     setIsPinning(true);
+    setUiBannerError(null);
     try {
       const res = await pinInvestigation(activeInvestigationId, {
-        curator_note: 'Promoted to Curated Casebook from Forensic Dossier UI',
+        curator_note: 'Pinned to Curated Casebook from VayuDrishti Final Brief',
       });
       stream.markPinned(res.precedent_id, res.provenance_tier);
-      const updatedPrecedents = await fetchPrecedents({
-        region_id: 'karnataka',
-        mode: operatingMode,
-        as_of_ts: asOfQueryParam,
-        limit: 50,
-      });
-      setPrecedents(updatedPrecedents.precedents);
     } catch (err) {
-      setApiBanner(
-        err instanceof Error ? `Failed to pin precedent: ${err.message}` : 'Failed to pin precedent.',
+      setUiBannerError(
+        err instanceof Error ? `Could not pin to casebook: ${err.message}` : 'Could not pin to casebook.',
       );
     } finally {
       setIsPinning(false);
     }
-  }, [activeInvestigationId, isPinning, stream, operatingMode, asOfQueryParam]);
+  }, [activeInvestigationId, isPinning, stream]);
 
-  const isInvestigating =
-    isLaunchingRun ||
-    stream.connectionState === 'connecting' ||
-    stream.connectionState === 'streaming';
+  const activeStationName =
+    inspector?.name ??
+    selectedStation?.name ??
+    stream.runInfo?.station_name ??
+    selectedStationId ??
+    'Selected Monitor';
+  const activeStationCity =
+    inspector?.city ?? selectedStation?.city ?? stream.runInfo?.city ?? regionDisplayName;
+  const activeAuthority =
+    inspector?.authority ?? selectedStation?.authority ?? 'KSPCB / CPCB Monitor';
+  const activePm25 = inspector?.pm25 ?? selectedStation?.latest_pm25 ?? null;
+  const activeAnchorTs =
+    stream.runInfo?.anchor_ts ||
+    anchorTs ||
+    inspector?.latest_ts ||
+    selectedStation?.latest_ts ||
+    latestNetworkTs;
+
+  const showHistoryRibbon =
+    operatingMode !== 'live' && (activeView === 'map' || activeView === 'investigation');
 
   return (
-    <div className="forensic-grid-bg min-h-screen bg-slate-950 text-slate-100">
-      <ModeToolbar
+    <div
+      className={`${
+        theme === 'dark' ? 'dark' : ''
+      } flex min-h-screen flex-col bg-surface text-on-surface font-body antialiased`}
+    >
+      <TopBar
+        activeView={activeView}
         operatingMode={operatingMode}
-        onModeChange={setOperatingMode}
-        stations={stations}
-        selectedStationId={selectedStationId}
-        onSelectStation={handleSelectStation}
-        anchorTs={anchorTs}
-        onAnchorTsChange={(nextTs) => {
-          setAnchorTs(nextTs);
-          setSelectedAnomalyId(null);
-        }}
-        windowOverride={windowOverride}
-        onWindowOverrideChange={setWindowOverride}
-        anomalies={anomalies}
-        selectedAnomalyId={selectedAnomalyId}
-        onSelectScenario={handleSelectScenario}
-        onRunInvestigation={() => {
-          void handleRunInvestigation();
-        }}
-        isInvestigating={isInvestigating}
-        health={health}
+        onSelectLiveMode={handleSelectLiveMode}
+        onSelectHistoryMode={handleSelectHistoryMode}
+        theme={theme}
+        onToggleTheme={() => setTheme((curr) => (curr === 'dark' ? 'light' : 'dark'))}
+        onNavigateHome={() => setActiveView('map')}
       />
 
-      <main className="print-dossier-layout mx-auto max-w-[1720px] px-4 py-4 lg:px-6">
-        {/* Non-blocking API / Status Banner */}
-        {apiBanner && (
-          <div className="no-print mb-3 flex items-center justify-between gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-amber-400" />
-              <span>{apiBanner}</span>
-            </div>
+      {showHistoryRibbon && (
+        <HistoryScrubberBar
+          operatingMode={operatingMode}
+          onModeChange={handleHistorySubModeChange}
+          anchorTs={activeAnchorTs}
+          onAnchorTsChange={(nextTs) => {
+            setAnchorTs(nextTs);
+            setSelectedAnomalyId(null);
+          }}
+          dayRibbon={dayRibbon}
+          notableAnomalies={anomalies}
+          selectedAnomalyId={selectedAnomalyId}
+          onSelectNotableSpike={handleSelectNotableSpike}
+          windowOverride={windowOverride}
+          onWindowOverrideChange={setWindowOverride}
+        />
+      )}
+
+      {uiBannerError && (
+        <div
+          role="alert"
+          className="no-print border-b border-outline-variant bg-error-container px-gutter-xl py-gutter-xs text-on-error-container"
+        >
+          <div className="mx-auto flex max-w-[1440px] items-center justify-between gap-gutter-md font-body text-body-md">
+            <span>{uiBannerError}</span>
             <button
               type="button"
-              onClick={() => {
-                void refreshNetworkData();
-              }}
-              className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-slate-950/60 px-2 py-1 text-[11px] text-amber-100 hover:bg-slate-900"
+              onClick={() => setUiBannerError(null)}
+              className="font-label text-label-sm underline"
             >
-              <RefreshCw className="h-3 w-3" />
-              <span>Retry</span>
+              Dismiss
             </button>
           </div>
-        )}
-
-        {/* Detected Statistical / TimesFM Anomalies Quick-Triage Strip */}
-        {anomalies.length > 0 && (
-          <div className="no-print mb-4 flex items-center gap-2 overflow-x-auto rounded-xl border border-slate-800/80 bg-slate-900/60 px-3 py-2">
-            <span className="flex shrink-0 items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-rose-300">
-              <Flame className="h-3.5 w-3.5 text-rose-400" />
-              <span>Flagged Anomalies ({anomalies.length}):</span>
-            </span>
-
-            {anomalies.slice(0, 10).map((anom) => {
-              const active = selectedAnomalyId === anom.anomaly_id;
-              return (
-                <button
-                  key={anom.anomaly_id}
-                  type="button"
-                  onClick={() => handleSelectAnomalyCard(anom)}
-                  className={`flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] transition ${
-                    active
-                      ? 'border-rose-500/50 bg-rose-500/15 text-rose-100'
-                      : 'border-slate-800 bg-slate-950/80 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span className="font-semibold">
-                    {anom.station_name || anom.station_id}
-                  </span>
-                  <span className="font-mono text-rose-300">
-                    {anom.peak_value.toFixed(0)} µg/m³
-                  </span>
-                  <span className="font-mono text-[10px] text-slate-400">
-                    z={anom.z_score.toFixed(1)} · {anom.peak_ts.slice(0, 13)}Z
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Main 12-Column Responsive Forensics Cockpit Grid */}
-        <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-          {/* Left Column: Karnataka Map + Multi-Pollutant / Baseline / Precedent Charts */}
-          <div className="no-print space-y-4 xl:col-span-7">
-            <KarnatakaMap
-              stations={stations}
-              selectedStationId={selectedStationId}
-              onSelectStation={handleSelectStation}
-              defaultCenter={defaultCenter}
-              spatialSummary={stream.dossier?.spatial_summary ?? null}
-              googleMapsApiKey={googleMapsApiKey}
-            />
-
-            <TelemetryCharts
-              stationName={`${selectedStation.name} (${selectedStation.city})`}
-              timeseries={timeseries}
-              precedents={precedents}
-              anchorTs={anchorTs}
-              operatingMode={operatingMode}
-              isLoading={isLoadingTimeseries}
-              onInspectPrecedentDate={handleInspectPrecedentDate}
-            />
-          </div>
-
-          {/* Right Column: Live SSE Thinking/Pivot Timeline + Citation-Backed Dossier */}
-          <div className="space-y-4 xl:col-span-5">
-            <InvestigationTimeline
-              connectionState={stream.connectionState}
-              operatingMode={operatingMode}
-              runInfo={stream.runInfo}
-              thinkingTurns={stream.thinkingTurns}
-              researchSteps={stream.researchSteps}
-              latestScores={stream.latestScores}
-              pivots={stream.pivots}
-              leadInteractionId={stream.leadInteractionId}
-              error={stream.error}
-            />
-
-            <DossierView
-              investigationId={activeInvestigationId ?? 'inv_preview'}
-              stationName={selectedStation.name}
-              city={selectedStation.city}
-              anchorTs={anchorTs}
-              operatingMode={operatingMode}
-              dossier={stream.dossier}
-              provenanceTier={stream.provenanceTier}
-              pinnedPrecedentId={stream.pinnedPrecedentId}
-              onPinToCasebook={handlePinToCasebook}
-              isPinning={isPinning}
-            />
-          </div>
         </div>
-      </main>
+      )}
+
+      {activeView === 'map' && (
+        <SituationalMapView
+          stations={stations}
+          regionDisplayName={regionDisplayName}
+          defaultCenter={defaultCenter}
+          googleMapsApiKey={googleMapsApiKey}
+          publicConfigSettled={publicConfigSettled}
+          isLoadingNetwork={isLoadingNetwork}
+          networkError={networkError}
+          onRetryNetwork={() => {
+            void refreshNetworkData();
+          }}
+          selectedStationId={selectedStationId}
+          onSelectStation={handleSelectStation}
+          onClearSelection={() => {
+            setSelectedStationId(null);
+            setSelectedAnomalyId(null);
+            setInspector(null);
+          }}
+          inspector={inspector}
+          isLoadingInspector={isLoadingInspector}
+          inspectorError={inspectorError}
+          spatialSummary={stream.dossier?.spatial_summary ?? null}
+          onInspectPrecedentDate={handleInspectPrecedentDate}
+          onInvestigateCause={() => {
+            void handleInvestigateCause();
+          }}
+          isLaunchingInvestigation={isLaunchingRun}
+          theme={theme}
+        />
+      )}
+
+      {activeView === 'investigation' && (
+        <ActiveInvestigationView
+          stationName={activeStationName}
+          city={activeStationCity}
+          authority={activeAuthority}
+          pm25={activePm25}
+          severity={inspector?.severity ?? selectedStation?.severity}
+          operatingMode={operatingMode}
+          anchorTs={activeAnchorTs}
+          connectionState={stream.connectionState}
+          runInfo={stream.runInfo}
+          thinkingTurns={stream.thinkingTurns}
+          researchSteps={stream.researchSteps}
+          latestScores={stream.latestScores}
+          scoreHistory={stream.scoreHistory}
+          pivots={stream.pivots}
+          dossier={stream.dossier}
+          error={stream.error}
+          onBackToMap={() => setActiveView('map')}
+          onOpenFinalBrief={() => {
+            if (stream.dossier) {
+              setActiveView('brief');
+            }
+          }}
+          onRetryInvestigation={() => {
+            void handleInvestigateCause();
+          }}
+        />
+      )}
+
+      {activeView === 'brief' && stream.dossier && (
+        <FinalBriefView
+          investigationId={activeInvestigationId ?? 'inv_active'}
+          stationName={activeStationName}
+          city={activeStationCity}
+          anchorTs={activeAnchorTs}
+          operatingMode={operatingMode}
+          pm25={activePm25}
+          dossier={stream.dossier}
+          provenanceTier={stream.provenanceTier}
+          pinnedPrecedentId={stream.pinnedPrecedentId}
+          initialHandoffNote={persistedHandoffNote}
+          initialHandoffDispatchedAt={persistedHandoffAt}
+          timeseriesPoints={timeseriesPoints}
+          onBackToInvestigation={() => setActiveView('investigation')}
+          onPinToCasebook={handlePinToCasebook}
+          isPinning={isPinning}
+          onInspectPrecedentDate={handleInspectPrecedentDate}
+        />
+      )}
     </div>
   );
 }

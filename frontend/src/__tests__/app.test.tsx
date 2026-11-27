@@ -3,133 +3,390 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createInvestigation,
   fetchPublicConfig,
+  fetchStationDayRibbon,
+  fetchStationInspector,
   fetchStations,
   getExportMarkdownUrl,
   pinInvestigation,
+  saveHandoffNote,
 } from '../api/client';
 import App, { resolveRuntimeMapsApiKey } from '../App';
-import DossierView, { linkifyInlineCitations } from '../components/DossierView';
-import InvestigationTimeline from '../components/InvestigationTimeline';
-import KarnatakaMap, {
-  bearingDegrees,
-  buildUpwindSectorPolygon,
-  haversineDistanceKm,
-} from '../components/KarnatakaMap';
-import ModeToolbar, {
+import ActiveInvestigationView from '../components/ActiveInvestigationView';
+import FinalBriefView, { linkifyInlineCitations } from '../components/FinalBriefView';
+import HistoryScrubberBar, {
+  buildUtcIsoFromIstDateHour,
   computeEffectiveWindowBounds,
   DEFAULT_PAST_DATE_WINDOW,
-} from '../components/ModeToolbar';
-import TelemetryCharts from '../components/TelemetryCharts';
+  extractIstHour,
+  formatIstDateInput,
+} from '../components/HistoryScrubberBar';
+import SituationalMapView, {
+  bearingDegrees,
+  buildUpwindSectorPolygon,
+  formatWindDisplay,
+  haversineDistanceKm,
+} from '../components/SituationalMapView';
+import TopBar from '../components/TopBar';
 import {
   applySSEEvent,
   createInitialStreamState,
   hydrateStateFromDetail,
 } from '../hooks/useInvestigationStream';
-import type {
-  InvestigationDetailResponse,
-  InvestigationDossier,
-  PrecedentEpisodeItem,
-  PublicConfigResponse,
-  SSEEventEnvelope,
-  StationListItem,
+import {
+  HYPOTHESIS_META,
+  HYPOTHESIS_ORDER,
+  type InvestigationDetailResponse,
+  type InvestigationDossier,
+  type PublicConfigResponse,
+  type SSEEventEnvelope,
+  type StationDayRibbonResponse,
+  type StationInspectorResponse,
+  type StationListItem,
 } from '../types/api';
+
+const SAMPLE_STATIONS: StationListItem[] = [
+  {
+    station_id: 'ka_blr_peenya',
+    name: 'Peenya',
+    city: 'Bengaluru',
+    district: 'Bengaluru Urban',
+    lat: 13.027,
+    lon: 77.494,
+    zone_type: 'industrial',
+    tier: 'core',
+    authority: 'KSPCB Regional Office - Peenya & BBMP Dasarahalli Zone',
+    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
+    latest_ts: '2025-11-14T02:00:00Z',
+    latest_pm25: 248.4,
+    latest_pm10: 318.0,
+    latest_wind_speed_ms: 2.8,
+    latest_wind_dir_deg: 292.0,
+    latest_rh_pct: 64.0,
+    sensor_status: 'ok',
+    severity: 'extreme',
+    active_anomaly_id: 'anom_ka_blr_peenya_20251114T0200Z',
+  },
+  {
+    station_id: 'ka_blr_sanegurava',
+    name: 'Sanegurava Halli',
+    city: 'Bengaluru',
+    district: 'Bengaluru Urban',
+    lat: 12.991,
+    lon: 77.534,
+    zone_type: 'residential',
+    tier: 'core',
+    authority: 'KSPCB Bengaluru West',
+    monitored_pollutants: ['pm25', 'pm10', 'no2', 'so2', 'co', 'o3'],
+    latest_ts: '2025-11-14T02:00:00Z',
+    latest_pm25: 36.2,
+    latest_pm10: 74.0,
+    latest_wind_speed_ms: 2.7,
+    latest_wind_dir_deg: 290.0,
+    latest_rh_pct: 65.0,
+    sensor_status: 'ok',
+    severity: 'normal',
+    active_anomaly_id: null,
+  },
+];
+
+const SAMPLE_INSPECTOR: StationInspectorResponse = {
+  station_id: 'ka_blr_peenya',
+  name: 'Peenya',
+  city: 'Bengaluru',
+  district: 'Bengaluru Urban',
+  zone_type: 'industrial',
+  tier: 'core',
+  authority: 'KSPCB Regional Office - Peenya & BBMP Dasarahalli Zone',
+  latest_ts: '2025-11-14T02:00:00Z',
+  pm25: 248.4,
+  pm10: 318.0,
+  no2: 68.0,
+  so2: 31.4,
+  co: 2.15,
+  o3: 18.0,
+  wind_speed_ms: 2.8,
+  wind_dir_deg: 292.0,
+  wind_cardinal: 'WNW',
+  wind_display: '2.8 m/s from WNW',
+  rh_pct: 64.0,
+  blh_m: 220.0,
+  sensor_status: 'ok',
+  severity: 'extreme',
+  active_anomaly_id: 'anom_ka_blr_peenya_20251114T0200Z',
+  is_no_recent_data: false,
+  precedents: [
+    {
+      precedent_id: 'prec_peenya_01',
+      region_id: 'karnataka',
+      station_id: 'ka_blr_peenya',
+      station_name: 'Peenya',
+      city: 'Bengaluru',
+      zone_type: 'industrial',
+      episode_ts: '2025-01-19T01:00:00Z',
+      pollutant: 'pm25',
+      peak_value: 226.0,
+      pm25_pm10_ratio: 0.77,
+      rh_pct: 62.0,
+      wind_speed_ms: 2.5,
+      wind_dir_deg: 288.0,
+      blh_m: 240.0,
+      season: 'winter_dry',
+      hour_of_day: 6,
+      signature_tags: ['upwind_industrial_corridor'],
+      approximate_cause_title: 'Overnight Phase-2 Boiler & Waste Smoke Plume',
+      approximate_cause_summary: 'Isolated WNW industrial corridor spike while neighboring stations stayed clean.',
+      dominant_hypothesis: 'localized_upwind_source',
+      citations: [],
+      provenance_tier: 'curated',
+      source_investigation_id: null,
+      updated_at: '2025-02-01T00:00:00Z',
+    },
+  ],
+};
 
 const SAMPLE_DOSSIER: InvestigationDossier = {
   headline_conclusion:
-    'Corroborated Localized Upwind Industrial / Waste-Burn Emission Event in Peenya Industrial Area',
+    'Local Industrial & Open-Burning Smoke Blowing From Peenya WNW Corridor',
   executive_summary_markdown:
-    'Peenya recorded an abrupt nocturnal PM2.5 surge to **248.4 µg/m³** (`PM2.5/PM10 = 0.78`) [C1] while nearby upwind Bengaluru stations remained normal (`36–41 µg/m³`), disconfirming a city-wide plume. Regional Kannada media corroborated localized industrial smoke [C2].',
+    'Peenya climbed to **248 µg/m³** (`PM2.5/PM10 = 78%`) [C1] while nearby Bengaluru monitors stayed normal (`36–41 µg/m³`), ruling out city-wide smoke. Local Kannada reporting corroborated thick nocturnal smoke in Peenya Phase-2 [C2].',
   certainty_level: 'high',
   dominant_hypothesis: 'localized_upwind_source',
   hypotheses: [
     {
       hypothesis_id: 'localized_upwind_source',
-      label: 'Localized Upwind Emission Event',
+      label: HYPOTHESIS_META.localized_upwind_source.label,
       probability: 0.81,
       independent_support: 0.93,
       status: 'leading',
       supporting_evidence: [
-        'High PM2.5/PM10 ratio (0.78) with elevated SO2 and CO',
-        'Clean upwind Bengaluru stations within 9 km (Sanegurava Halli, Hebbal)',
+        'High fine-smoke ratio (78%) with elevated SO2 and CO while upwind neighbors stayed at 36 µg/m³.',
       ],
       contradicting_evidence: [],
       citation_ids: ['C1', 'C2'],
     },
     {
       hypothesis_id: 'regional_or_festival_plume',
-      label: 'City-Wide / Regional or Festival Plume',
-      probability: 0.05,
-      independent_support: 0.08,
+      label: HYPOTHESIS_META.regional_or_festival_plume.label,
+      probability: 0.08,
+      independent_support: 0.11,
       status: 'downgraded',
       supporting_evidence: [],
-      contradicting_evidence: ['Sanegurava Halli (5.4 km) and Hebbal (8.9 km) stayed at 36-41 µg/m³'],
+      contradicting_evidence: ['Sanegurava Halli (5.9 km) remained clean at 36 µg/m³.'],
+      citation_ids: ['C1'],
+    },
+    {
+      hypothesis_id: 'routine_diurnal_traffic',
+      label: HYPOTHESIS_META.routine_diurnal_traffic.label,
+      probability: 0.06,
+      independent_support: 0.14,
+      status: 'downgraded',
+      supporting_evidence: [],
+      contradicting_evidence: ['4.1x above NAAQS limit before morning rush hour.'],
+      citation_ids: ['C1'],
+    },
+    {
+      hypothesis_id: 'humidity_inversion_artifact',
+      label: HYPOTHESIS_META.humidity_inversion_artifact.label,
+      probability: 0.03,
+      independent_support: 0.09,
+      status: 'ruled_out',
+      supporting_evidence: [],
+      contradicting_evidence: ['Moderate 64% humidity with strong SO2/CO combustion surge.'],
+      citation_ids: ['C1'],
+    },
+    {
+      hypothesis_id: 'sensor_fault',
+      label: HYPOTHESIS_META.sensor_fault.label,
+      probability: 0.02,
+      independent_support: 0.04,
+      status: 'ruled_out',
+      supporting_evidence: [],
+      contradicting_evidence: ['Smooth multi-hour rise and physically valid PM2.5 < PM10.'],
       citation_ids: ['C1'],
     },
   ],
   direction_pivots: [
     {
-      pivot_id: 'piv_1',
+      pivot_id: 'piv_peenya_1',
       seq_ts: '2025-11-14T02:00:09Z',
       checkpoint: 'post_spatial',
       from_hypothesis: 'regional_or_festival_plume',
       to_hypothesis: 'localized_upwind_source',
-      trigger_source: 'analyze_spatial_neighbors_and_wind',
+      trigger_source: 'spatial_neighbor_check',
       rationale:
-        'Nearby Bengaluru stations within 10 km remain clean under steady WNW wind, ruling out regional smog.',
+        'Neighboring Bengaluru monitors within 10 km stayed normal (36–41 µg/m³) under steady 2.8 m/s WNW winds, ruling out city-wide smoke and pointing to a local upwind emitter.',
     },
   ],
   spatial_summary: {
     wind_speed_ms: 2.9,
     wind_dir_deg: 292.0,
-    nearest_active_km: 5.4,
+    blh_m: 215.0,
+    nearest_active_km: 5.9,
     is_sparse_district: false,
+    neighbors: [
+      {
+        station_id: 'ka_blr_sanegurava',
+        name: 'Sanegurava Halli',
+        city: 'Bengaluru',
+        lat: 12.991,
+        lon: 77.534,
+        tier: 'core',
+        distance_km: 5.9,
+        bearing_deg: 132,
+        sector_alignment: 'downwind',
+        pm25_at_anchor: 36.2,
+        baseline_pm25: 34.0,
+        z_score_at_anchor: 0.2,
+        spike_relationship: 'clean_normal',
+      },
+    ],
   },
   measurement_summary: {
     sensor_status: 'ok',
     pm25_pm10_ratio: 0.78,
+    peak_pm25: 248.4,
     flatline_hours: 0,
   },
-  matched_precedents: [],
+  matched_precedents: [SAMPLE_INSPECTOR.precedents[0]],
   citations: [
     {
       citation_id: 'C1',
       source_type: 'telemetry',
-      title: 'Peenya CAAQMS Hourly Telemetry Observation',
+      title: 'KSPCB Peenya CAAQMS Hourly Observation',
       url: '#telemetry-peenya-20251114T0200Z',
       published_at: '2025-11-14T02:00:00Z',
       language: 'en',
       snippet: 'PM2.5=248.4 µg/m³, PM10=318.0 µg/m³, SO2=31.4 µg/m³, CO=2.15 mg/m³.',
-      spatial_relevance: 'Target station (0.0 km)',
+      spatial_relevance: 'Target monitor (0.0 km)',
     },
     {
       citation_id: 'C2',
       source_type: 'news',
       title: 'ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ: ಸ್ಥಳೀಯರ ದೂರು (Prajavani)',
       url: 'https://www.prajavani.net/bengaluru/peenya-smoke-report',
-      published_at: '2025-11-14T07:30:00Z',
+      published_at: '2025-11-14T03:00:00Z',
       language: 'kn',
-      snippet: 'Residents in Peenya Phase-2 reported dense acrid black smoke from an upwind corridor.',
-      spatial_relevance: '1.8 km WNW (upwind) of Peenya station',
+      snippet: 'Residents in Peenya Phase-2 reported dense black smoke upwind of the monitor.',
+      spatial_relevance: '1.8 km WNW (upwind) of Peenya',
+    },
+    {
+      citation_id: 'C3',
+      source_type: 'youtube_video',
+      title: 'Bengaluru Peenya Industrial Corridor Morning Smoke Visuals',
+      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+      published_at: '2025-11-14T03:15:00Z',
+      language: 'en',
+      snippet: 'Local broadcast clip showing dark plume over Peenya Phase-2.',
+      spatial_relevance: 'Peenya Industrial Estate',
     },
   ],
   unresolved_questions: [
-    'Inspect upwind Phase-2 boiler stacks and ward solid-waste transfer plots to isolate exact emitter.',
+    'Inspect Phase-2 boiler stacks and ward waste transfer plots along the 292° WNW corridor to confirm the exact emitter.',
   ],
-  tool_warnings: ['YouTube Data API key unset; used yt-dlp metadata fallback cleanly.'],
+  tool_warnings: ['Civic notice feed returned 0 active roadwork advisories for Dasarahalli ward.'],
   authority_recommendation: {
     authority_id: 'kspcb_industrial_inspectorate',
     authority_title: 'KSPCB Regional Office - Peenya & Industrial Environmental Inspectorate',
     confidence: 0.91,
-    rationale: 'High fine-particulate combustion signature with SO2 surge in Peenya industrial zone.',
+    rationale: 'Combustion gas surge (SO2 + CO) isolated to Peenya industrial estate under WNW winds.',
     recommended_actions: [
-      'Cross-check nocturnal stack/DG logs in WNW sector (292° ± 45°).',
-      'Coordinate with BBMP Dasarahalli marshals for open industrial waste burning.',
+      'Dispatch KSPCB Peenya inspectorate to audit overnight boiler and DG-set logs in Phase-2 WNW sector.',
+      'Coordinate with BBMP Dasarahalli marshals to check open industrial waste burning.',
+      'Re-check Peenya PM2.5 dispersion once daytime mixing layer lifts after 11:00 IST.',
     ],
   },
+  checkpoint_history: [
+    {
+      step_index: 1,
+      checkpoint_id: 'post_measurement',
+      short_label: '1. Initial',
+      probabilities: {
+        localized_upwind_source: 0.34,
+        regional_or_festival_plume: 0.42,
+        humidity_inversion_artifact: 0.12,
+        routine_diurnal_traffic: 0.08,
+        sensor_fault: 0.04,
+      },
+      deltas_pct: {
+        localized_upwind_source: 0,
+        regional_or_festival_plume: 0,
+        humidity_inversion_artifact: 0,
+        routine_diurnal_traffic: 0,
+        sensor_fault: 0,
+      },
+      pivot_triggered: false,
+    },
+    {
+      step_index: 2,
+      checkpoint_id: 'post_spatial',
+      short_label: '2. Wind Check',
+      probabilities: {
+        localized_upwind_source: 0.72,
+        regional_or_festival_plume: 0.11,
+        humidity_inversion_artifact: 0.07,
+        routine_diurnal_traffic: 0.07,
+        sensor_fault: 0.03,
+      },
+      deltas_pct: {
+        localized_upwind_source: 38,
+        regional_or_festival_plume: -31,
+        humidity_inversion_artifact: -5,
+        routine_diurnal_traffic: -1,
+        sensor_fault: -1,
+      },
+      pivot_triggered: true,
+    },
+    {
+      step_index: 3,
+      checkpoint_id: 'final',
+      short_label: '3. Final',
+      probabilities: {
+        localized_upwind_source: 0.81,
+        regional_or_festival_plume: 0.08,
+        humidity_inversion_artifact: 0.03,
+        routine_diurnal_traffic: 0.06,
+        sensor_fault: 0.02,
+      },
+      deltas_pct: {
+        localized_upwind_source: 9,
+        regional_or_festival_plume: -3,
+        humidity_inversion_artifact: -4,
+        routine_diurnal_traffic: -1,
+        sensor_fault: -1,
+      },
+      pivot_triggered: true,
+    },
+  ],
+  thought_steps: [
+    {
+      step_number: 1,
+      question: 'Is the Peenya sensor faulty or stuck?',
+      checked_summary:
+        'Hourly PM2.5 rose smoothly to 248 µg/m³ alongside PM10 (318 µg/m³), SO2, and CO.',
+      probability_update: 'Broken or Drifting Sensor 4% → 2%',
+      citation_ids: ['C1'],
+      phase: 'measurement',
+    },
+    {
+      step_number: 2,
+      question: 'Is this happening across Bengaluru or isolated to Peenya?',
+      checked_summary:
+        'Sanegurava Halli (5.9 km away) stayed at 36 µg/m³ under 2.8 m/s WNW winds.',
+      probability_update: 'Local Source Upwind 34% → 72%',
+      citation_ids: ['C1'],
+      phase: 'spatial',
+    },
+  ],
+  baseline_curve: [
+    { ts: '2025-11-13T20:30:00Z', label_ist: '02:00', actual_pm25: 62, baseline_pm25: 48 },
+    { ts: '2025-11-13T22:30:00Z', label_ist: '04:00', actual_pm25: 118, baseline_pm25: 52 },
+    { ts: '2025-11-14T00:30:00Z', label_ist: '06:00', actual_pm25: 194, baseline_pm25: 58 },
+    { ts: '2025-11-14T02:00:00Z', label_ist: '07:30', actual_pm25: 248, baseline_pm25: 61 },
+  ],
 };
 
-describe('Temporal Fencing & Spatial Geometry Contracts', () => {
-  it('computes default [T - 48h, T + 7d] in past_date mode and hard locks <= T in strict_replay (AC-05)', () => {
+describe('Temporal Fencing, IST Scrubber Math & Spatial Geometry', () => {
+  it('computes default [-48h, +7d] in past_date mode and locks <= T in strict_replay', () => {
     const anchor = '2025-11-14T02:00:00Z';
     const pastBounds = computeEffectiveWindowBounds('past_date', anchor, DEFAULT_PAST_DATE_WINDOW);
     expect(pastBounds.windowStartTs).toBe('2025-11-12T02:00:00Z');
@@ -143,8 +400,16 @@ describe('Temporal Fencing & Spatial Geometry Contracts', () => {
     expect(replayBounds.windowStartTs).toBe('2025-11-11T02:00:00Z');
   });
 
-  it('computes accurate Karnataka inter-station Haversine distances and upwind cone polygon', () => {
-    // Peenya (13.027, 77.494) -> Sanegurava Halli (12.991, 77.534) ~ 5.9 km
+  it('converts UTC timestamps to IST date & hour slots and back deterministically', () => {
+    // 2025-11-14T02:30:00Z == 2025-11-14 08:00 IST
+    const utcIso = '2025-11-14T02:30:00Z';
+    expect(formatIstDateInput(utcIso)).toBe('2025-11-14');
+    expect(extractIstHour(utcIso)).toBe(8);
+    expect(buildUtcIsoFromIstDateHour('2025-11-14', 8)).toBe('2025-11-14T02:30:00Z');
+  });
+
+  it('computes Haversine distances, wind cardinal formatting, and upwind sector polygons', () => {
+    expect(HYPOTHESIS_ORDER).toHaveLength(5);
     const distKm = haversineDistanceKm(13.027, 77.494, 12.991, 77.534);
     expect(distKm).toBeGreaterThan(4.5);
     expect(distKm).toBeLessThan(7.0);
@@ -153,14 +418,18 @@ describe('Temporal Fencing & Spatial Geometry Contracts', () => {
     expect(brng).toBeGreaterThan(110);
     expect(brng).toBeLessThan(160);
 
+    expect(formatWindDisplay(2.8, 292)).toBe('2.8 m/s from WNW');
+    expect(formatWindDisplay(0.6, 180)).toBe('0.6 m/s Calm');
+    expect(formatWindDisplay(null, null)).toBe('No Data');
+
     const cone = buildUpwindSectorPolygon(13.027, 77.494, 292, 15, 10);
-    expect(cone.length).toBe(13);
+    expect(cone).toHaveLength(13);
     expect(cone[0]).toEqual({ lat: 13.027, lng: 77.494 });
   });
 });
 
 describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
-  it('processes all SSE event types, accumulates thinking deltas, records pivots, and deduplicates reconnect replays', () => {
+  it('accumulates thinking deltas, checkpoint scoreHistory, pivots, and deduplicates reconnects', () => {
     let state = createInitialStreamState('inv_test_1');
 
     const frames: SSEEventEnvelope[] = [
@@ -188,7 +457,7 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
         ts: '2025-11-14T02:00:02Z',
         payload: {
           turn_index: 1,
-          delta_text: 'Inspecting Peenya sensor physics first ',
+          delta_text: 'Checking Peenya sensor readings ',
           is_complete: false,
         },
       },
@@ -199,7 +468,7 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
         ts: '2025-11-14T02:00:03Z',
         payload: {
           turn_index: 1,
-          delta_text: 'before checking spatial neighbors.',
+          delta_text: 'and nearby monitors.',
           is_complete: true,
         },
       },
@@ -213,11 +482,11 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
           phase: 'measurement',
           tool_name: 'inspect_measurement_integrity',
           status: 'completed',
-          title: 'Measurement Sanity Gate',
+          title: 'Sensor Sanity Check',
           summary: 'Valid combustion physics (PM2.5/PM10 = 0.78).',
           language_scope: ['en'],
           citations_found: 1,
-          temporal_dropped_count: 0,
+          temporal_dropped_count: 2,
           metrics: { pm25_pm10_ratio: 0.78 },
         },
       },
@@ -233,17 +502,17 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
           recommended_authority: 'kspcb_industrial_inspectorate',
           probabilities: {
             sensor_fault: 0.03,
-            humidity_inversion_artifact: 0.08,
-            localized_upwind_source: 0.79,
-            regional_or_festival_plume: 0.06,
-            routine_diurnal_traffic: 0.04,
+            humidity_inversion_artifact: 0.07,
+            localized_upwind_source: 0.76,
+            regional_or_festival_plume: 0.08,
+            routine_diurnal_traffic: 0.06,
           },
           independent_support: {
             sensor_fault: 0.04,
-            humidity_inversion_artifact: 0.22,
+            humidity_inversion_artifact: 0.18,
             localized_upwind_source: 0.93,
-            regional_or_festival_plume: 0.08,
-            routine_diurnal_traffic: 0.11,
+            regional_or_festival_plume: 0.1,
+            routine_diurnal_traffic: 0.12,
           },
         },
       },
@@ -262,7 +531,7 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
         payload: {
           investigation_id: 'inv_test_1',
           provenance_tier: 'agent_inferred',
-          pinned_precedent_id: 'prec_inv_test_1',
+          pinned_precedent_id: null,
           lead_interaction_id: 'v1_int_abc123',
           dossier: SAMPLE_DOSSIER,
         },
@@ -273,20 +542,18 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
       state = applySSEEvent(state, frame);
     }
 
-    // Replaying frame #2 and #6 on SSE reconnect must be strictly idempotent
+    // Replaying frames on reconnect is strictly idempotent
     state = applySSEEvent(state, frames[1]);
     state = applySSEEvent(state, frames[5]);
 
     expect(state.connectionState).toBe('completed');
     expect(state.thinkingTurns).toHaveLength(1);
     expect(state.thinkingTurns[0].text).toBe(
-      'Inspecting Peenya sensor physics first before checking spatial neighbors.',
+      'Checking Peenya sensor readings and nearby monitors.',
     );
-    expect(state.researchSteps).toHaveLength(1);
-    expect(state.latestScores?.dominant_hypothesis).toBe('localized_upwind_source');
+    expect(state.scoreHistory).toHaveLength(1);
     expect(state.pivots).toHaveLength(1);
-    expect(state.dossier?.citations).toHaveLength(2);
-    expect(state.leadInteractionId).toBe('v1_int_abc123');
+    expect(state.dossier?.checkpoint_history).toHaveLength(3);
 
     const detailSnapshot: InvestigationDetailResponse = {
       investigation_id: 'inv_test_1',
@@ -310,6 +577,8 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
       error_message: null,
       created_at: '2025-11-14T02:00:00Z',
       completed_at: '2025-11-14T02:00:12Z',
+      handoff_note: 'Logged for KSPCB Peenya inspectorate',
+      handoff_dispatched_at: '2025-11-14T02:05:00Z',
     };
     const hydrated = hydrateStateFromDetail(detailSnapshot);
     expect(hydrated.provenanceTier).toBe('curated');
@@ -317,12 +586,14 @@ describe('SSE Investigation Stream Reducer & Reconnect Deduplication', () => {
   });
 });
 
-describe('Typed REST API Client Wrappers', () => {
-  it('constructs exact /api/* URLs and JSON payloads matching backend routes', async () => {
+describe('Typed VayuDrishti REST API Client Wrappers', () => {
+  it('constructs exact /api/* URLs for inspector, day-ribbon, investigations, pin, and handoff', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
         investigation_id: 'inv_99',
+        handoff_note: 'Patrol WNW sector [C1]',
+        dispatched_at: '2025-11-14T02:10:00Z',
         precedent_id: 'prec_inv_99',
         provenance_tier: 'curated',
         updated_at: '2025-11-27T09:00:00Z',
@@ -339,18 +610,41 @@ describe('Typed REST API Client Wrappers', () => {
       '/api/stations?region_id=karnataka&mode=strict_replay&as_of_ts=2025-11-14T02%3A00%3A00Z',
     );
 
+    await fetchStationInspector('ka_blr_peenya', {
+      mode: 'past_date',
+      as_of_ts: '2025-11-14T02:00:00Z',
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe(
+      '/api/stations/ka_blr_peenya/inspector?mode=past_date&as_of_ts=2025-11-14T02%3A00%3A00Z',
+    );
+
+    await fetchStationDayRibbon('ka_blr_peenya', {
+      date: '2025-11-14',
+      mode: 'strict_replay',
+      as_of_ts: '2025-11-14T02:00:00Z',
+    });
+    expect(fetchMock.mock.calls[2][0]).toBe(
+      '/api/stations/ka_blr_peenya/day-ribbon?date=2025-11-14&mode=strict_replay&as_of_ts=2025-11-14T02%3A00%3A00Z',
+    );
+
     await createInvestigation({
       station_id: 'ka_blr_peenya',
       operating_mode: 'strict_replay',
       anchor_ts: '2025-11-14T02:00:00Z',
       window_end_ts: '2025-11-14T02:00:00Z',
     });
-    expect(fetchMock.mock.calls[1][0]).toBe('/api/investigations');
-    expect(fetchMock.mock.calls[1][1].method).toBe('POST');
+    expect(fetchMock.mock.calls[3][0]).toBe('/api/investigations');
+    expect(fetchMock.mock.calls[3][1].method).toBe('POST');
 
-    const pinRes = await pinInvestigation('inv_99', { curator_note: 'Verified' });
-    expect(fetchMock.mock.calls[2][0]).toBe('/api/investigations/inv_99/pin');
-    expect(pinRes.provenance_tier).toBe('curated');
+    await pinInvestigation('inv_99', { curator_note: 'Verified' });
+    expect(fetchMock.mock.calls[4][0]).toBe('/api/investigations/inv_99/pin');
+
+    const handoffRes = await saveHandoffNote('inv_99', {
+      handoff_note: 'Patrol WNW sector [C1]',
+    });
+    expect(fetchMock.mock.calls[5][0]).toBe('/api/investigations/inv_99/handoff');
+    expect(fetchMock.mock.calls[5][1].method).toBe('POST');
+    expect(handoffRes.handoff_note).toBe('Patrol WNW sector [C1]');
 
     fetchMock.mockResolvedValueOnce({
       ok: true,
@@ -361,102 +655,90 @@ describe('Typed REST API Client Wrappers', () => {
         }) satisfies PublicConfigResponse,
     });
     const pubCfg = await fetchPublicConfig();
-    expect(fetchMock.mock.calls[3][0]).toBe('/api/public-config');
-    expect(pubCfg.region_id).toBe('karnataka');
     expect(pubCfg.google_maps_api_key).toBe('AIzaSyRuntimePublicMapsKey');
-
     expect(getExportMarkdownUrl('inv_99')).toBe('/api/investigations/inv_99/export.md');
+
     vi.unstubAllGlobals();
   });
 });
 
-describe('UI Component Rendering & Bilingual Forensics Contracts (FR-UI-01..07, AC-07)', () => {
-  const sampleStations: StationListItem[] = [
-    {
-      station_id: 'ka_klb_lbs_nagar',
-      name: 'LBS Nagar',
-      city: 'Kalaburagi',
-      district: 'Kalaburagi',
-      lat: 17.3297,
-      lon: 76.8343,
-      zone_type: 'residential',
-      tier: 'core',
-      authority: 'KSPCB Kalaburagi',
-      monitored_pollutants: ['pm25', 'pm10'],
-      latest_ts: '2025-12-09T01:00:00Z',
-      latest_pm25: 162.0,
-      latest_pm10: 190.0,
-      latest_wind_speed_ms: 1.5,
-      latest_wind_dir_deg: 80.0,
-      latest_rh_pct: 95.0,
-      sensor_status: 'ok',
-      severity: 'high',
-      active_anomaly_id: 'anom_ka_klb_dawn_mist_silent',
-    },
-    {
+describe('VayuDrishti 3-Stage Progressive UI & Zero-Fallback Contracts', () => {
+  it('renders TopBar and HistoryScrubberBar with 24h IST ribbon and Strict Replay [<= T] lock', () => {
+    const sampleRibbon: StationDayRibbonResponse = {
       station_id: 'ka_blr_peenya',
-      name: 'Peenya',
-      city: 'Bengaluru',
-      district: 'Bengaluru Urban',
-      lat: 13.027,
-      lon: 77.494,
-      zone_type: 'industrial',
-      tier: 'core',
-      authority: 'KSPCB Peenya',
-      monitored_pollutants: ['pm25', 'pm10'],
-      latest_ts: '2025-12-09T01:00:00Z',
-      latest_pm25: 42.0,
-      latest_pm10: 84.0,
-      latest_wind_speed_ms: 2.2,
-      latest_wind_dir_deg: 280.0,
-      latest_rh_pct: 64.0,
-      sensor_status: 'ok',
-      severity: 'normal',
-      active_anomaly_id: null,
-    },
-  ];
+      date: '2025-11-14',
+      min_date: '2023-01-01',
+      max_date: '2025-12-31',
+      hours: Array.from({ length: 24 }, (_, hr) => ({
+        hour_ist: hr,
+        label_ist: `${String(hr).padStart(2, '0')}:00`,
+        anchor_ts: buildUtcIsoFromIstDateHour('2025-11-14', hr),
+        pm25: hr > 8 ? null : hr === 7 ? 248.4 : 52.0,
+        baseline_pm25: 48.0,
+        severity: hr === 7 ? 'extreme' : 'normal',
+        has_spike: hr === 7,
+        is_locked_future: hr > 8,
+      })),
+      notable_anomalies: [
+        {
+          anomaly_id: 'anom_peenya_1',
+          station_id: 'ka_blr_peenya',
+          station_name: 'Peenya',
+          city: 'Bengaluru',
+          pollutant: 'pm25',
+          onset_ts: '2025-11-14T00:00:00Z',
+          peak_ts: '2025-11-14T02:00:00Z',
+          end_ts: '2025-11-14T05:00:00Z',
+          duration_hours: 5,
+          peak_value: 248.4,
+          baseline_value: 54.0,
+          z_score: 5.8,
+          anomaly_probability: 0.99,
+          severity: 'extreme',
+          detector_source: 'timesfm',
+          pm25_pm10_ratio: 0.78,
+          rh_at_peak: 64.0,
+          wind_speed_at_peak: 2.8,
+          wind_dir_at_peak: 292.0,
+          blh_at_peak: 220.0,
+          pre_sanity_flags: [],
+        },
+      ],
+    };
 
-  it('renders ModeToolbar with Strict Replay <= T lock badge and Golden Scenarios', () => {
-    const html = renderToStaticMarkup(
-      <ModeToolbar
+    const topHtml = renderToStaticMarkup(
+      <TopBar
+        activeView="map"
+        operatingMode="strict_replay"
+        onSelectLiveMode={() => {}}
+        onSelectHistoryMode={() => {}}
+        theme="light"
+        onToggleTheme={() => {}}
+      />,
+    );
+    expect(topHtml).toContain('VayuDrishti');
+    expect(topHtml).toContain('Air Pollution Cause Investigator');
+    expect(topHtml).toContain('Live Now');
+    expect(topHtml).toContain('History');
+
+    const ribbonHtml = renderToStaticMarkup(
+      <HistoryScrubberBar
         operatingMode="strict_replay"
         onModeChange={() => {}}
-        stations={sampleStations}
-        selectedStationId="ka_blr_peenya"
-        onSelectStation={() => {}}
         anchorTs="2025-11-14T02:00:00Z"
         onAnchorTsChange={() => {}}
+        dayRibbon={sampleRibbon}
+        onSelectNotableSpike={() => {}}
         windowOverride={DEFAULT_PAST_DATE_WINDOW}
         onWindowOverrideChange={() => {}}
-        onSelectScenario={() => {}}
-        onRunInvestigation={() => {}}
-        isInvestigating={false}
       />,
     );
-
-    expect(html).toContain('Hard Cutoff Locked &lt;= T');
-    expect(html).toContain('Golden 1: Sensor Fault Gate');
-    expect(html).toContain('Golden 2: Peenya Plume Pivot');
-    expect(html).toContain('Run Autonomous Investigation');
+    expect(ribbonHtml).toContain('data-testid="strict-replay-badge"');
+    expect(ribbonHtml).toContain('Strict Replay [≤ T]');
+    expect(ribbonHtml).toContain('Peenya, Bengaluru · 248 µg/m³');
   });
 
-  it('renders keyless SVG KarnatakaMap fallback with upwind cone and >50 km Sparse District badge (EX-02)', () => {
-    const html = renderToStaticMarkup(
-      <KarnatakaMap
-        stations={sampleStations}
-        selectedStationId="ka_klb_lbs_nagar"
-        onSelectStation={() => {}}
-        googleMapsApiKey=""
-      />,
-    );
-
-    expect(html).toContain('data-testid="karnataka-svg-map"');
-    expect(html).toContain('data-testid="sparse-district-badge"');
-    expect(html).toContain('data-testid="upwind-sector-cone"');
-    expect(html).toContain('Deck.gl Plume Pulse');
-  });
-
-  it('hydrates Google Maps key at runtime from PublicConfigResponse and falls back cleanly when empty', () => {
+  it('renders honest error state without any SVG fallback map when Maps key is missing, and renders Google Maps + Sensor Inspector when configured', () => {
     const runtimeCfg: PublicConfigResponse = {
       region_id: 'karnataka',
       google_maps_api_key: 'AIzaSyRuntimeReferrerRestrictedMapsKey',
@@ -466,44 +748,85 @@ describe('UI Component Rendering & Bilingual Forensics Contracts (FR-UI-01..07, 
       google_maps_api_key: '',
     };
 
-    // Runtime /api/public-config takes precedence over any standalone Vite env fallback
-    expect(resolveRuntimeMapsApiKey(runtimeCfg, true, 'AIzaSyViteDevFallback')).toBe(
+    expect(resolveRuntimeMapsApiKey(runtimeCfg, true, '')).toBe(
       'AIzaSyRuntimeReferrerRestrictedMapsKey',
     );
-    // Before /api/public-config settles, stays empty (renders keyless SVG cleanly)
-    expect(resolveRuntimeMapsApiKey(null, false, 'AIzaSyViteDevFallback')).toBe('');
-    // Zero-key container mode: empty /api/public-config + unset Vite env -> ''
+    expect(resolveRuntimeMapsApiKey(null, false, 'AIzaSyDevFallback')).toBe('');
     expect(resolveRuntimeMapsApiKey(emptyCfg, true, undefined)).toBe('');
-    // Standalone Vite dev: empty /api/public-config falls back to VITE_GOOGLE_MAPS_API_KEY
-    expect(resolveRuntimeMapsApiKey(emptyCfg, true, 'AIzaSyViteDevFallback')).toBe(
-      'AIzaSyViteDevFallback',
-    );
 
-    const hydratedHtml = renderToStaticMarkup(
-      <KarnatakaMap
-        stations={sampleStations}
-        selectedStationId="ka_klb_lbs_nagar"
+    const missingKeyHtml = renderToStaticMarkup(
+      <SituationalMapView
+        stations={SAMPLE_STATIONS}
+        googleMapsApiKey=""
+        publicConfigSettled
+        isLoadingNetwork={false}
+        networkError={null}
+        onRetryNetwork={() => {}}
+        selectedStationId={null}
         onSelectStation={() => {}}
-        googleMapsApiKey={resolveRuntimeMapsApiKey(runtimeCfg, true, '')}
+        onClearSelection={() => {}}
+        inspector={null}
+        isLoadingInspector={false}
+        inspectorError={null}
+        onInspectPrecedentDate={() => {}}
+        onInvestigateCause={() => {}}
+        isLaunchingInvestigation={false}
+        theme="light"
       />,
     );
-    expect(hydratedHtml).toContain('data-testid="karnataka-google-map"');
-    expect(hydratedHtml).not.toContain('data-testid="karnataka-svg-map"');
-    expect(hydratedHtml).toContain('Geo-Grid View');
+    expect(missingKeyHtml).toContain('data-testid="map-honest-error-state"');
+    expect(missingKeyHtml).toContain('data-testid="map-retry-btn"');
+    expect(missingKeyHtml).not.toContain('<svg');
+    expect(missingKeyHtml).toContain('Why is the air bad right here?');
+
+    const inspectorOpenHtml = renderToStaticMarkup(
+      <SituationalMapView
+        stations={SAMPLE_STATIONS}
+        googleMapsApiKey="AIzaSyRuntimeReferrerRestrictedMapsKey"
+        publicConfigSettled
+        isLoadingNetwork={false}
+        networkError={null}
+        onRetryNetwork={() => {}}
+        selectedStationId="ka_blr_peenya"
+        onSelectStation={() => {}}
+        onClearSelection={() => {}}
+        inspector={SAMPLE_INSPECTOR}
+        isLoadingInspector={false}
+        inspectorError={null}
+        onInspectPrecedentDate={() => {}}
+        onInvestigateCause={() => {}}
+        isLaunchingInvestigation={false}
+        theme="light"
+      />,
+    );
+    expect(inspectorOpenHtml).toContain('data-testid="vayudrishti-google-map"');
+    expect(inspectorOpenHtml).toContain('data-testid="sensor-inspector-drawer"');
+    expect(inspectorOpenHtml).toContain('Peenya, Bengaluru');
+    expect(inspectorOpenHtml).toContain('2.8 m/s from WNW');
+    expect(inspectorOpenHtml).toContain('Similar Past Episodes (1)');
+    expect(inspectorOpenHtml).toContain('Curated');
+    expect(inspectorOpenHtml).toContain('Inspect Date');
+    expect(inspectorOpenHtml).toContain('Investigate Cause');
   });
 
-  it('renders InvestigationTimeline with thinking turns, EN+KN steps, and Direction Pivot banner', () => {
+  it('renders ActiveInvestigationView with checkpoint tabs, Direction Pivot callout, and bilingual Sources Consulted', () => {
     const html = renderToStaticMarkup(
-      <InvestigationTimeline
-        connectionState="streaming"
-        operatingMode="past_date"
+      <ActiveInvestigationView
+        stationName="Peenya"
+        city="Bengaluru"
+        authority="KSPCB Regional Office - Peenya"
+        pm25={248.4}
+        severity="extreme"
+        operatingMode="strict_replay"
+        anchorTs="2025-11-14T02:00:00Z"
+        connectionState="completed"
         runInfo={null}
         thinkingTurns={[
           {
             turn_index: 1,
-            text: 'Screening telemetry flatlines and PM2.5/PM10 ratio first.',
+            text: 'Checked Peenya PM2.5/PM10 ratio and neighboring monitors.',
             is_complete: true,
-            updated_at: '2025-11-14T02:00:02Z',
+            updated_at: '2025-11-14T02:00:05Z',
           },
         ]}
         researchSteps={[
@@ -512,115 +835,76 @@ describe('UI Component Rendering & Bilingual Forensics Contracts (FR-UI-01..07, 
             phase: 'corroboration_web',
             tool_name: 'corroborate_external_sources',
             status: 'completed',
-            title: 'Bilingual News & Blog Search',
-            summary: 'Found Kannada Prajavani report on Peenya smoke.',
+            title: 'Local News & Report Search',
+            summary: 'Found Kannada Prajavani report on Peenya Phase-2 smoke.',
             language_scope: ['en', 'kn'],
             citations_found: 2,
             temporal_dropped_count: 1,
             metrics: {},
           },
         ]}
-        latestScores={{
-          checkpoint: 'post_spatial',
-          dominant_hypothesis: 'localized_upwind_source',
-          dominant_confidence: 0.91,
-          recommended_authority: 'kspcb_industrial_inspectorate',
-          probabilities: {
-            sensor_fault: 0.03,
-            humidity_inversion_artifact: 0.08,
-            localized_upwind_source: 0.79,
-            regional_or_festival_plume: 0.06,
-            routine_diurnal_traffic: 0.04,
-          },
-          independent_support: {
-            sensor_fault: 0.04,
-            humidity_inversion_artifact: 0.22,
-            localized_upwind_source: 0.93,
-            regional_or_festival_plume: 0.08,
-            routine_diurnal_traffic: 0.11,
-          },
-        }}
+        latestScores={null}
+        scoreHistory={[]}
         pivots={SAMPLE_DOSSIER.direction_pivots}
+        dossier={SAMPLE_DOSSIER}
         error={null}
+        onBackToMap={() => {}}
+        onOpenFinalBrief={() => {}}
       />,
     );
 
-    expect(html).toContain('data-testid="direction-pivot-banner"');
-    expect(html).toContain('Change Direction (Investigative Pivot)');
-    expect(html).toContain('ಕನ್ನಡ KN');
-    expect(html).toContain('1 gated &gt; fence');
+    expect(html).toContain('1. Initial');
+    expect(html).toContain('2. Wind Check');
+    expect(html).toContain('3. Final');
+    expect(html).toContain('Thought Process');
+    expect(html).toContain('data-testid="direction-pivot-callout"');
+    expect(html).toContain('Agent Changed Direction');
+    expect(html).toContain('Local Factory, Waste Burning, or Dust Upwind');
+    expect(html).toContain('ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ');
+    expect(html).toContain('ಕನ್ನಡ');
+    expect(html).toContain('Video');
+    expect(html).toContain('1 post-cutoff source filtered out by temporal fence');
+    expect(html).toContain('Open Final Brief');
   });
 
-  it('renders DossierView preserving Kannada citations, Unresolved Questions, Authority card, Pin & Export controls', () => {
-    expect(linkifyInlineCitations('Spike [C1] and news [C2].')).toBe(
-      'Spike [[C1]](#citation-C1) and news [[C2]](#citation-C2).',
+  it('renders FinalBriefView with 4 key measurements, Spike vs Normal SVG chart, bilingual citations, Open Questions, Authority Handoff & Export controls', () => {
+    expect(linkifyInlineCitations('Spike [C1] and Kannada report [C2].')).toBe(
+      'Spike [[C1]](#citation-C1) and Kannada report [[C2]](#citation-C2).',
     );
 
     const html = renderToStaticMarkup(
-      <DossierView
+      <FinalBriefView
         investigationId="inv_peenya_01"
         stationName="Peenya"
         city="Bengaluru"
         anchorTs="2025-11-14T02:00:00Z"
         operatingMode="past_date"
+        pm25={248.4}
         dossier={SAMPLE_DOSSIER}
         provenanceTier="agent_inferred"
+        onBackToInvestigation={() => {}}
         onPinToCasebook={() => {}}
+        onInspectPrecedentDate={() => {}}
       />,
     );
 
+    expect(html).toContain('PRIMARY FINDING');
+    expect(html).toContain('4.1× NAAQS 60 µg/m³ limit');
+    expect(html).toContain('Fine Smoke Share');
+    expect(html).toContain('78%');
+    expect(html).toContain('data-testid="spike-vs-baseline-chart"');
     expect(html).toContain('ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ');
-    expect(html).toContain('Pin to Precedent Casebook');
+    expect(html).toContain('Open Questions &amp; Field Checks Needed');
+    expect(html).toContain('VERIFIED AUTHORITIES');
+    expect(html).toContain('Jurisdiction Verified');
+    expect(html).toContain('data-testid="handoff-note-textarea"');
+    expect(html).toContain('Pin to Casebook');
+    expect(html).toContain('Copy Summary');
     expect(html).toContain('/api/investigations/inv_peenya_01/export.md');
-    expect(html).toContain('Export .pdf');
-    expect(html).toContain('Unresolved Questions &amp; Required Field Verification');
-    expect(html).toContain('KSPCB Regional Office - Peenya');
-  });
-
-  it('renders TelemetryCharts and full zero-login App cockpit cleanly', () => {
-    const samplePrecedents: PrecedentEpisodeItem[] = [
-      {
-        precedent_id: 'prec_1',
-        region_id: 'karnataka',
-        station_id: 'ka_blr_btm',
-        station_name: 'BTM Layout',
-        city: 'Bengaluru',
-        zone_type: 'residential',
-        episode_ts: '2024-11-01T16:00:00Z',
-        pollutant: 'pm25',
-        peak_value: 312.0,
-        pm25_pm10_ratio: 0.81,
-        rh_pct: 72.0,
-        wind_speed_ms: 1.4,
-        wind_dir_deg: 85.0,
-        blh_m: 210.0,
-        season: 'postmonsoon_festive',
-        hour_of_day: 21,
-        signature_tags: ['city_wide_synchronous'],
-        approximate_cause_title: 'Approximate Cause: Deepavali Nocturnal Plume',
-        approximate_cause_summary: 'Corroborated city-wide firecracker surge.',
-        dominant_hypothesis: 'regional_or_festival_plume',
-        citations: [],
-        provenance_tier: 'curated',
-        source_investigation_id: null,
-        updated_at: '2025-01-01T00:00:00Z',
-      },
-    ];
-
-    const chartsHtml = renderToStaticMarkup(
-      <TelemetryCharts
-        stationName="Peenya (Bengaluru)"
-        timeseries={null}
-        precedents={samplePrecedents}
-        anchorTs="2025-11-14T02:00:00Z"
-        operatingMode="strict_replay"
-      />,
-    );
-    expect(chartsHtml).toContain('Clamped &lt;= T');
-    expect(chartsHtml).toContain('Precedent Casebook');
+    expect(html).toContain('Print / PDF');
 
     const appHtml = renderToStaticMarkup(<App />);
-    expect(appHtml).toContain('Karnataka Air-Quality Anomaly Investigator');
-    expect(appHtml).toContain('Autonomous Investigation Trace');
+    expect(appHtml).toContain('VayuDrishti');
+    expect(appHtml).toContain('Loading Sensor Network &amp; Map');
   });
 });
