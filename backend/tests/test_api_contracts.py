@@ -1,0 +1,715 @@
+"""Contract tests for all 10 FastAPI REST + SSE endpoints, strict_replay clamping, pinning, and export.
+
+Verifies `AC-03`, `AC-04`, `AC-05`, `AC-07`, `FR-RPT-05`, and Section 8.2 / 9 contracts.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import httpx
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+
+from app.config import Settings
+from app.db import DuckDBRepo, RegionRegistry, SQLiteRepo
+from app.main import create_app
+from app.schemas import (
+    AuthorityDefinition,
+    AuthorityRecommendation,
+    CitationItem,
+    CreateInvestigationRequest,
+    DirectionPivotPayload,
+    DossierReadyPayload,
+    HypothesisEvaluation,
+    HypothesisScoresPayload,
+    InvestigationDossier,
+    MapCenter,
+    RegionConfig,
+    ResearchStepPayload,
+    RunStartedPayload,
+    SSEEventEnvelope,
+    StationMetadata,
+    ThinkingDeltaPayload,
+    format_utc_ts,
+    now_utc_iso,
+)
+
+
+def _seed_test_environment(tmp_path: Path) -> tuple[Settings, RegionRegistry, DuckDBRepo, SQLiteRepo]:
+    data_dir = tmp_path / "data"
+    parquet_dir = data_dir / "parquet"
+    parquet_dir.mkdir(parents=True, exist_ok=True)
+    tel_path = parquet_dir / "telemetry.parquet"
+    anom_path = parquet_dir / "anomalies.parquet"
+    db_path = data_dir / "casebook.db"
+
+    cfg = Settings(
+        GEMINI_API_KEY="test_dummy_key_not_logged",
+        VITE_GOOGLE_MAPS_API_KEY="",
+        DATA_DIR=data_dir,
+        REGIONS_DIR=tmp_path / "regions",
+    )
+
+    region = RegionConfig(
+        region_id="karnataka",
+        display_name="Karnataka Air-Quality Monitoring Network (KSPCB / CPCB)",
+        default_center=MapCenter(lat=14.5204, lon=75.7224, zoom=7),
+        languages=["en", "kn"],
+        language_names={"en": "English", "kn": "Kannada"},
+        authorities={
+            "kspcb_industrial_inspectorate": AuthorityDefinition(
+                authority_id="kspcb_industrial_inspectorate",
+                title="KSPCB Regional Office & Industrial Environmental Inspectorate",
+                jurisdiction="Industrial estate boilers and stack compliance",
+            ),
+            "instrumentation_maintenance": AuthorityDefinition(
+                authority_id="instrumentation_maintenance",
+                title="Station Instrumentation & Monitoring Network Maintenance Team",
+                jurisdiction="Sensor calibration and maintenance",
+            ),
+        },
+        stations=[
+            StationMetadata(
+                station_id="ka_blr_peenya",
+                name="Peenya",
+                city="Bengaluru",
+                district="Bengaluru Urban",
+                lat=13.0270,
+                lon=77.4940,
+                zone_type="industrial",
+                tier="core",
+                authority="KSPCB Regional Office - Peenya",
+            ),
+            StationMetadata(
+                station_id="ka_klb_lbs_nagar",
+                name="Lal Bahadur Shastri Nagar",
+                city="Kalaburagi",
+                district="Kalaburagi",
+                lat=17.3297,
+                lon=76.8343,
+                zone_type="residential",
+                tier="live_sparse",
+                authority="KSPCB Regional Office - Kalaburagi",
+            ),
+        ],
+    )
+    registry = RegionRegistry.from_region_config(region)
+
+    # Telemetry spans T-2h .. T+12h around T = 2025-11-14T02:00:00Z
+    anchor = datetime(2025, 11, 14, 2, 0, tzinfo=UTC)
+    ts_list = [
+        anchor - timedelta(hours=2),
+        anchor - timedelta(hours=1),
+        anchor,
+        anchor + timedelta(hours=6),  # > T future point (PM2.5=340.0)
+        anchor + timedelta(hours=12),  # > T future point (PM2.5=380.0)
+    ]
+    pm25_vals = [52.0, 185.0, 248.4, 340.0, 380.0]
+
+    t_table = pa.table(
+        {
+            "station_id": ["ka_blr_peenya"] * 5,
+            "ts": ts_list,
+            "pm25": pm25_vals,
+            "pm10": [80.0, 240.0, 318.0, 410.0, 450.0],
+            "no2": [30.0, 52.0, 58.2, 62.0, 64.0],
+            "so2": [9.0, 26.0, 31.4, 35.0, 38.0],
+            "co": [0.8, 1.9, 2.15, 2.4, 2.6],
+            "o3": [18.0, 19.0, 19.0, 24.0, 26.0],
+            "temp_c": [21.0, 20.6, 20.4, 25.0, 27.0],
+            "rh_pct": [62.0, 63.0, 64.0, 52.0, 48.0],
+            "wind_speed_ms": [2.7, 2.8, 2.9, 3.2, 3.4],
+            "wind_dir_deg": [290.0, 291.0, 292.0, 295.0, 296.0],
+            "precip_mm": [0.0] * 5,
+            "blh_m": [360.0, 350.0, 340.0, 720.0, 850.0],
+            "sensor_status": ["ok"] * 5,
+            "data_source": ["seeded_golden"] * 5,
+            "baseline_pm25_median": [46.0] * 5,
+            "baseline_pm25_iqr": [18.5] * 5,
+        }
+    )
+    pq.write_table(t_table, tel_path)
+
+    # Anomalies: one ongoing across T (peak at T+12h in full dataset!) and one starting strictly > T
+    a_table = pa.table(
+        {
+            "anomaly_id": [
+                "anom_ka_blr_peenya_20251114T0200Z",
+                "anom_ka_blr_peenya_future_after_T",
+            ],
+            "station_id": ["ka_blr_peenya", "ka_blr_peenya"],
+            "pollutant": ["pm25", "pm25"],
+            "onset_ts": [anchor - timedelta(hours=1), anchor + timedelta(hours=5)],
+            "peak_ts": [anchor + timedelta(hours=12), anchor + timedelta(hours=12)],
+            "end_ts": [anchor + timedelta(hours=12), anchor + timedelta(hours=14)],
+            "duration_hours": [14, 10],
+            "peak_value": [380.0, 380.0],
+            "baseline_value": [46.0, 46.0],
+            "z_score": [8.42, 9.10],
+            "anomaly_probability": [0.98, 0.99],
+            "severity": ["extreme", "extreme"],
+            "detector_source": ["timesfm_bq", "rolling_seasonal_mad"],
+            "pm25_pm10_ratio": [0.84, 0.84],
+            "rh_at_peak": [48.0, 48.0],
+            "wind_speed_at_peak": [3.4, 3.4],
+            "wind_dir_at_peak": [296.0, 296.0],
+            "blh_at_peak": [850.0, 850.0],
+            "pre_sanity_flags": ["[]", "[]"],
+        }
+    )
+    pq.write_table(a_table, anom_path)
+
+    duck = DuckDBRepo(telemetry_parquet_path=tel_path, anomalies_parquet_path=anom_path)
+    sql = SQLiteRepo(db_path=db_path)
+
+    # Seed 1 past curated precedent (<= T) and 1 future precedent (> T at T+12h)
+    sql.upsert_precedent(
+        {
+            "precedent_id": "prec_past_curated_2024",
+            "region_id": "karnataka",
+            "station_id": "ka_blr_peenya",
+            "zone_type": "industrial",
+            "episode_ts": "2024-11-14T02:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 235.0,
+            "pm25_pm10_ratio": 0.77,
+            "rh_pct": 65.0,
+            "wind_speed_ms": 2.6,
+            "wind_dir_deg": 288.0,
+            "blh_m": 320.0,
+            "season": "postmonsoon_festive",
+            "hour_of_day": 2,
+            "signature_tags": ["high_pm25_pm10_ratio", "elevated_so2"],
+            "approximate_cause_title": "Approximate Cause: Peenya Nocturnal Industrial Boiler Episode",
+            "approximate_cause_summary": "Corroborated via KSPCB inspection notice.",
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [],
+            "provenance_tier": "curated",
+            "updated_at": "2025-01-01T00:00:00Z",
+        }
+    )
+    sql.upsert_precedent(
+        {
+            "precedent_id": "prec_future_after_T",
+            "region_id": "karnataka",
+            "station_id": "ka_blr_peenya",
+            "zone_type": "industrial",
+            "episode_ts": format_utc_ts(anchor + timedelta(hours=12)),
+            "pollutant": "pm25",
+            "peak_value": 380.0,
+            "season": "postmonsoon_festive",
+            "hour_of_day": 14,
+            "signature_tags": [],
+            "approximate_cause_title": "Approximate Cause: Future Episode After T",
+            "approximate_cause_summary": "Must never appear in strict_replay at T.",
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [],
+            "provenance_tier": "curated",
+            "updated_at": "2025-11-15T00:00:00Z",
+        }
+    )
+
+    return cfg, registry, duck, sql
+
+
+async def _mock_streaming_investigator(
+    *,
+    investigation_id: str,
+    req: CreateInvestigationRequest,
+    registry: RegionRegistry,
+    sqlite_repo: SQLiteRepo,
+    emit_event: Callable[[SSEEventEnvelope], Awaitable[None] | None],
+) -> InvestigationDossier:
+    """Deterministic runner emitting all canonical SSE events + Kannada/English citations."""
+    station = registry.require_station(req.station_id, region_id=req.region_id)
+    assert req.anchor_ts is not None
+    assert req.window_start_ts is not None
+    assert req.window_end_ts is not None
+
+    events_to_emit = [
+        (
+            "run_started",
+            RunStartedPayload(
+                station_id=station.station_id,
+                station_name=station.name,
+                city=station.city,
+                pollutant=req.pollutant,
+                operating_mode=req.operating_mode,
+                anchor_ts=req.anchor_ts,
+                window_start_ts=req.window_start_ts,
+                window_end_ts=req.window_end_ts,
+                lead_model="gemini-4-neon",
+            ).model_dump(mode="json"),
+        ),
+        (
+            "thinking_delta",
+            ThinkingDeltaPayload(
+                turn_index=1,
+                delta_text="Checking Peenya Stage-1 measurement physics first...",
+                is_complete=True,
+            ).model_dump(mode="json"),
+        ),
+        (
+            "research_step",
+            ResearchStepPayload(
+                step_id="step_1",
+                phase="spatial",
+                tool_name="analyze_spatial_neighbors_and_wind",
+                status="completed",
+                title="Spatial & Upwind Check",
+                summary="Nearby stations < 10 km are clean under WNW wind.",
+                language_scope=["en", "kn"],
+                citations_found=2,
+                temporal_dropped_count=1,
+                metrics={"nearest_active_km": 5.4, "is_sparse_district": False},
+            ).model_dump(mode="json"),
+        ),
+        (
+            "hypothesis_scores",
+            HypothesisScoresPayload(
+                checkpoint="post_spatial",
+                dominant_hypothesis="localized_upwind_source",
+                dominant_confidence=0.91,
+                recommended_authority="kspcb_industrial_inspectorate",
+                probabilities={
+                    "sensor_fault": 0.03,
+                    "humidity_inversion_artifact": 0.07,
+                    "localized_upwind_source": 0.80,
+                    "regional_or_festival_plume": 0.06,
+                    "routine_diurnal_traffic": 0.04,
+                },
+                independent_support={
+                    "sensor_fault": 0.04,
+                    "humidity_inversion_artifact": 0.18,
+                    "localized_upwind_source": 0.92,
+                    "regional_or_festival_plume": 0.07,
+                    "routine_diurnal_traffic": 0.09,
+                },
+            ).model_dump(mode="json"),
+        ),
+    ]
+
+    pivot = DirectionPivotPayload(
+        pivot_id="piv_1",
+        seq_ts=now_utc_iso(),
+        checkpoint="post_spatial",
+        from_hypothesis="regional_or_festival_plume",
+        to_hypothesis="localized_upwind_source",
+        trigger_source="analyze_spatial_neighbors_and_wind",
+        rationale="Clean upwind Bengaluru stations rule out city-wide haze.",
+    )
+    sqlite_repo.record_pivot(investigation_id, pivot)
+    events_to_emit.append(("direction_pivot", pivot.model_dump(mode="json")))
+
+    citations = [
+        CitationItem(
+            citation_id="C1",
+            source_type="telemetry",
+            title="Peenya CAAQMS Hourly Telemetry (2025-11-14T02:00:00Z)",
+            url="#telemetry-ka_blr_peenya-20251114T0200Z",
+            published_at=req.anchor_ts,
+            language="en",
+            snippet="PM2.5=248.4 ug/m3, PM10=318.0 ug/m3, SO2=31.4 ug/m3.",
+        ),
+        CitationItem(
+            citation_id="C2",
+            source_type="news",
+            title="ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ ವರದಿ",
+            url="https://example.org/kannada/peenya-smoke-report",
+            published_at="2025-11-14T01:30:00Z",
+            language="kn",
+            snippet="Nighttime industrial smoke reported upwind of Peenya Phase-2.",
+            spatial_relevance="1.6 km WNW (upwind) of Peenya station",
+        ),
+    ]
+
+    dossier = InvestigationDossier(
+        headline_conclusion="Approximate Corroborated Cause: Localized Upwind Industrial Emission in Peenya",
+        executive_summary_markdown=(
+            "Sensor physics are valid (`PM2.5/PM10 = 0.78` with `SO2` & `CO` surge) [C1], "
+            "and Kannada local reporting corroborates nocturnal smoke upwind in Peenya [C2]."
+        ),
+        certainty_level="high",
+        dominant_hypothesis="localized_upwind_source",
+        hypotheses=[
+            HypothesisEvaluation(
+                hypothesis_id="localized_upwind_source",
+                label="Localized Upwind Emission Event",
+                probability=0.80,
+                independent_support=0.92,
+                status="leading",
+                supporting_evidence=["High PM2.5/PM10 + SO2/CO surge [C1]", "Kannada report [C2]"],
+                contradicting_evidence=[],
+                citation_ids=["C1", "C2"],
+            ),
+            HypothesisEvaluation(
+                hypothesis_id="regional_or_festival_plume",
+                label="City-Wide / Regional or Festival Plume",
+                probability=0.06,
+                independent_support=0.07,
+                status="ruled_out",
+                supporting_evidence=[],
+                contradicting_evidence=["Clean nearby Bengaluru stations"],
+                citation_ids=["C1"],
+            ),
+        ],
+        direction_pivots=[pivot],
+        spatial_summary={
+            "wind_speed_ms": 2.9,
+            "wind_dir_deg": 292.0,
+            "blh_m": 340.0,
+            "rh_pct": 64.0,
+            "nearest_active_km": 5.4,
+            "is_sparse_district": False,
+            "neighbors": [],
+        },
+        measurement_summary={
+            "sensor_status": "ok",
+            "pm25_pm10_ratio": 0.78,
+            "flatline_hours": 1,
+            "flags": [],
+        },
+        matched_precedents=[],
+        citations=citations,
+        unresolved_questions=["Confirm stack scrubber log at Peenya Phase-2 industrial cluster."],
+        tool_warnings=[],
+        authority_recommendation=AuthorityRecommendation(
+            authority_id="kspcb_industrial_inspectorate",
+            authority_title="KSPCB Regional Office - Peenya",
+            confidence=0.91,
+            rationale="Industrial zone + elevated SO2/CO + WNW upwind alignment.",
+            recommended_actions=["Inspect upwind boiler/furnace units in Peenya Phase-2."],
+        ),
+    )
+
+    prec_id = f"prec_{investigation_id}"
+    sqlite_repo.upsert_precedent(
+        {
+            "precedent_id": prec_id,
+            "region_id": req.region_id,
+            "station_id": station.station_id,
+            "zone_type": station.zone_type,
+            "episode_ts": req.anchor_ts,
+            "pollutant": req.pollutant,
+            "peak_value": 248.4,
+            "pm25_pm10_ratio": 0.78,
+            "rh_pct": 64.0,
+            "wind_speed_ms": 2.9,
+            "wind_dir_deg": 292.0,
+            "blh_m": 340.0,
+            "season": "postmonsoon_festive",
+            "hour_of_day": 2,
+            "signature_tags": ["fine_combustion", "elevated_so2"],
+            "approximate_cause_title": dossier.headline_conclusion,
+            "approximate_cause_summary": dossier.executive_summary_markdown,
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [c.model_dump(mode="json") for c in citations],
+            "provenance_tier": "agent_inferred",
+            "source_investigation_id": investigation_id,
+            "created_at": now_utc_iso(),
+            "updated_at": now_utc_iso(),
+        }
+    )
+    sqlite_repo.complete_investigation(
+        investigation_id,
+        dossier,
+        lead_model_used="gemini-4-neon",
+        lead_interaction_id="v1_int_mock_991",
+        pinned_precedent_id=prec_id,
+        hypothesis_scores=events_to_emit[3][1],
+    )
+
+    events_to_emit.append(
+        (
+            "dossier_ready",
+            DossierReadyPayload(
+                investigation_id=investigation_id,
+                provenance_tier="agent_inferred",
+                pinned_precedent_id=prec_id,
+                lead_interaction_id="v1_int_mock_991",
+                dossier=dossier,
+            ).model_dump(mode="json"),
+        )
+    )
+
+    for idx, (ev_type, payload) in enumerate(events_to_emit, start=1):
+        res = emit_event(
+            SSEEventEnvelope(
+                seq=idx,
+                event_type=ev_type,  # type: ignore[arg-type]
+                investigation_id=investigation_id,
+                ts=now_utc_iso(),
+                payload=payload,
+            )
+        )
+        if res is not None:
+            await res
+
+    return dossier
+
+
+@pytest.mark.asyncio
+async def test_health_stations_timeseries_anomalies_and_strict_replay_clamping(
+    tmp_path: Path,
+) -> None:
+    """Verifies endpoints 1..5 and AC-05 strict_replay <= T cutoff across telemetry, anomalies, precedents."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+
+    cutoff_iso = "2025-11-14T02:00:00Z"
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. GET /api/health
+        r_health = await client.get("/api/health")
+        assert r_health.status_code == 200
+        h = r_health.json()
+        assert h["status"] == "ok"
+        assert h["station_count"] == 2
+        assert h["core_station_count"] == 1
+        assert h["telemetry_row_count"] == 5
+        assert h["anomaly_count"] == 2
+        assert h["curated_precedent_count"] == 2
+        assert h["gemini_configured"] is True
+        assert h["maps_configured"] is False
+
+        # 2. GET /api/stations in live vs strict_replay at T
+        r_st_live = await client.get("/api/stations")
+        assert r_st_live.status_code == 200
+        peenya_live = next(
+            s for s in r_st_live.json()["stations"] if s["station_id"] == "ka_blr_peenya"
+        )
+        assert peenya_live["latest_pm25"] == 380.0
+
+        r_st_replay = await client.get(
+            "/api/stations",
+            params={"mode": "strict_replay", "as_of_ts": cutoff_iso},
+        )
+        assert r_st_replay.status_code == 200
+        peenya_replay = next(
+            s for s in r_st_replay.json()["stations"] if s["station_id"] == "ka_blr_peenya"
+        )
+        assert peenya_replay["latest_ts"] == cutoff_iso
+        assert peenya_replay["latest_pm25"] == 248.4
+
+        # 3. GET /api/stations/{id}/timeseries clamps end_ts <= as_of_ts in strict_replay (AC-05)
+        r_ts = await client.get(
+            "/api/stations/ka_blr_peenya/timeseries",
+            params={
+                "start_ts": "2025-11-13T23:00:00Z",
+                "end_ts": "2025-11-14T20:00:00Z",  # Future end_ts requested by client
+                "mode": "strict_replay",
+                "as_of_ts": cutoff_iso,
+            },
+        )
+        assert r_ts.status_code == 200
+        ts_body = r_ts.json()
+        assert ts_body["end_ts"] == cutoff_iso
+        assert all(pt["ts"] <= cutoff_iso for pt in ts_body["points"])
+        assert ts_body["points"][-1]["pm25"] == 248.4
+
+        # Unknown station => 404
+        assert (await client.get("/api/stations/unknown_station/timeseries")).status_code == 404
+
+        # 4. GET /api/anomalies blocks onset_ts > T & clamps peak_ts/peak_value <= T in strict_replay
+        r_anom = await client.get(
+            "/api/anomalies",
+            params={"mode": "strict_replay", "as_of_ts": cutoff_iso},
+        )
+        assert r_anom.status_code == 200
+        anoms = r_anom.json()["anomalies"]
+        assert len(anoms) == 1
+        assert anoms[0]["anomaly_id"] == "anom_ka_blr_peenya_20251114T0200Z"
+        assert anoms[0]["peak_ts"] == cutoff_iso
+        assert anoms[0]["end_ts"] == cutoff_iso
+        assert anoms[0]["peak_value"] == 248.4  # Recomputed <= T, NOT 380.0 from T+12h!
+        assert anoms[0]["demo_scenario_label"] is not None
+
+        # 5. GET /api/precedents blocks episode_ts > T in strict_replay (AC-05)
+        r_prec = await client.get(
+            "/api/precedents",
+            params={"mode": "strict_replay", "as_of_ts": cutoff_iso},
+        )
+        assert r_prec.status_code == 200
+        precs = r_prec.json()["precedents"]
+        assert [p["precedent_id"] for p in precs] == ["prec_past_curated_2024"]
+
+
+@pytest.mark.asyncio
+async def test_investigation_lifecycle_sse_replay_pinning_and_markdown_export(
+    tmp_path: Path,
+) -> None:
+    """Verifies endpoints 6..10: strict_replay window override, SSE replay, pin promotion, and .md export."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_mock_streaming_investigator,
+        auto_seed=False,
+    )
+
+    cutoff_iso = "2025-11-14T02:00:00Z"
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 6. POST /api/investigations in strict_replay forcibly overwrites window_end_ts = anchor_ts!
+        r_create = await client.post(
+            "/api/investigations",
+            json={
+                "region_id": "karnataka",
+                "station_id": "ka_blr_peenya",
+                "anomaly_id": "anom_ka_blr_peenya_20251114T0200Z",
+                "pollutant": "pm25",
+                "operating_mode": "strict_replay",
+                "anchor_ts": cutoff_iso,
+                "window_start_ts": "2025-11-12T00:00:00Z",
+                "window_end_ts": "2025-11-21T00:00:00Z",  # Client tries to pass T + 7d in strict_replay!
+            },
+        )
+        assert r_create.status_code == 202
+        created = r_create.json()
+        inv_id = created["investigation_id"]
+        assert created["window_end_ts"] == cutoff_iso
+        assert created["stream_url"] == f"/api/investigations/{inv_id}/stream"
+
+        # 8. GET /api/investigations/{id}/stream replays all ordered SSE frames cleanly
+        sse_events: list[tuple[str, str, dict[str, object]]] = []
+        async with client.stream("GET", created["stream_url"]) as stream_resp:
+            assert stream_resp.status_code == 200
+            assert "text/event-stream" in stream_resp.headers["content-type"]
+            assert stream_resp.headers.get("x-accel-buffering") == "no"
+
+            cur_event = ""
+            cur_id = ""
+            async for raw_line in stream_resp.aiter_lines():
+                line = raw_line.strip()
+                if line.startswith("event:"):
+                    cur_event = line.split(":", 1)[1].strip()
+                elif line.startswith("id:"):
+                    cur_id = line.split(":", 1)[1].strip()
+                elif line.startswith("data:"):
+                    data_obj = json.loads(line.split(":", 1)[1].strip())
+                    sse_events.append((cur_event, cur_id, data_obj))
+
+        event_types = [ev[0] for ev in sse_events]
+        assert event_types == [
+            "run_started",
+            "thinking_delta",
+            "research_step",
+            "hypothesis_scores",
+            "direction_pivot",
+            "dossier_ready",
+        ]
+        assert [ev[1] for ev in sse_events] == ["1", "2", "3", "4", "5", "6"]
+
+        # 7. GET /api/investigations/{id} returns full detail with agent_inferred tier & interaction_id
+        r_detail = await client.get(f"/api/investigations/{inv_id}")
+        assert r_detail.status_code == 200
+        detail = r_detail.json()
+        assert detail["status"] == "completed"
+        assert detail["lead_interaction_id"] == "v1_int_mock_991"
+        assert detail["provenance_tier"] == "agent_inferred"
+        assert len(detail["pivots"]) == 1
+        assert len(detail["trace_events"]) == 6
+        assert detail["dossier"]["dominant_hypothesis"] == "localized_upwind_source"
+
+        # 9. POST /api/investigations/{id}/pin promotes agent_inferred -> curated (AC-03, AC-07)
+        r_pin = await client.post(
+            f"/api/investigations/{inv_id}/pin",
+            json={"curator_note": "Verified against KSPCB regional inspection log"},
+        )
+        assert r_pin.status_code == 200
+        pin_body = r_pin.json()
+        assert pin_body["provenance_tier"] == "curated"
+        assert pin_body["precedent_id"] == f"prec_{inv_id}"
+
+        r_detail_after_pin = await client.get(f"/api/investigations/{inv_id}")
+        assert r_detail_after_pin.json()["provenance_tier"] == "curated"
+
+        r_curated_precs = await client.get(
+            "/api/precedents", params={"provenance_tier": "curated"}
+        )
+        curated_ids = {p["precedent_id"] for p in r_curated_precs.json()["precedents"]}
+        assert f"prec_{inv_id}" in curated_ids
+
+        # 10. GET /api/investigations/{id}/export.md downloads Kannada + English cited Markdown (FR-RPT-05)
+        r_md = await client.get(f"/api/investigations/{inv_id}/export.md")
+        assert r_md.status_code == 200
+        assert "text/markdown" in r_md.headers["content-type"]
+        assert (
+            f'filename="karnataka_aq_dossier_{inv_id}.md"'
+            in r_md.headers["content-disposition"]
+        )
+        md_text = r_md.text
+        assert "# Karnataka Air-Quality Anomaly Investigation Dossier" in md_text
+        assert "ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ ವರದಿ" in md_text
+        assert "https://example.org/kannada/peenya-smoke-report" in md_text
+        assert "piv_1" in md_text
+        assert "Confirm stack scrubber log" in md_text
+        assert "KSPCB Regional Office - Peenya" in md_text
+
+
+@pytest.mark.asyncio
+async def test_runner_error_redacts_secrets_and_emits_run_error_sse(
+    tmp_path: Path,
+) -> None:
+    """Verifies NFR-SEC-01 secret redaction and clean SSE termination on runtime error."""
+    cfg, reg, duck, sql = _seed_test_environment(tmp_path)
+
+    async def _failing_runner(**_kwargs: object) -> None:
+        raise RuntimeError(f"Upstream failure with key={cfg.GEMINI_API_KEY}")
+
+    app = create_app(
+        settings=cfg,
+        registry=reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        investigation_runner=_failing_runner,
+        auto_seed=False,
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        r_create = await client.post(
+            "/api/investigations",
+            json={
+                "station_id": "ka_blr_peenya",
+                "operating_mode": "past_date",
+                "anchor_ts": "2025-11-14T02:00:00Z",
+            },
+        )
+        assert r_create.status_code == 202
+        created = r_create.json()
+        # Default past_date window: [T - 48h, T + 7d]
+        assert created["window_start_ts"] == "2025-11-12T02:00:00Z"
+        assert created["window_end_ts"] == "2025-11-21T02:00:00Z"
+
+        sse_payloads = []
+        async with client.stream("GET", created["stream_url"]) as stream_resp:
+            async for raw_line in stream_resp.aiter_lines():
+                line = raw_line.strip()
+                if line.startswith("data:"):
+                    sse_payloads.append(json.loads(line.split(":", 1)[1].strip()))
+
+        assert len(sse_payloads) == 1
+        assert sse_payloads[0]["event_type"] == "run_error"
+        err_msg = sse_payloads[0]["payload"]["message"]
+        assert cfg.GEMINI_API_KEY not in err_msg
+        assert "[REDACTED]" in err_msg
+
+        detail = (await client.get(f"/api/investigations/{created['investigation_id']}")).json()
+        assert detail["status"] == "failed"
+        assert cfg.GEMINI_API_KEY not in (detail["error_message"] or "")
+
