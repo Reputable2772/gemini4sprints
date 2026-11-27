@@ -1,0 +1,906 @@
+{
+  "region_id": "karnataka",
+  "display_name": "Karnataka Air-Quality Monitoring Network (KSPCB / CPCB)",
+  "default_center": {
+    "lat": 14.5204,
+    "lon": 75.7224,
+    "zoom": 7
+  },
+  "urban_cluster_radius_km": 15.0,
+  "sparse_neighbor_threshold_km": 50.0,
+  "languages": [
+    "en",
+    "kn"
+  ],
+  "language_names": {
+    "en": "English",
+    "kn": "Kannada"
+  },
+  "authorities": {
+    "instrumentation_maintenance": {
+      "authority_id": "instrumentation_maintenance",
+      "title": "Station Instrumentation & Monitoring Network Maintenance Team (KSPCB / CPCB CAAQMS Cell)",
+      "jurisdiction": "Sensor calibration, optical chamber drying, telemetry logger & inlet maintenance"
+    },
+    "municipal_ward_enforcement": {
+      "authority_id": "municipal_ward_enforcement",
+      "title": "Municipal Solid-Waste & Ward Environmental Enforcement (BBMP / Local ULB)",
+      "jurisdiction": "Open waste/biomass burning, road dust suppression, construction debris & ward-level nuisances"
+    },
+    "kspcb_industrial_inspectorate": {
+      "authority_id": "kspcb_industrial_inspectorate",
+      "title": "KSPCB Regional Office & Industrial Environmental Inspectorate",
+      "jurisdiction": "Industrial estate boilers, stack emissions, DG sets, hazardous/chemical plumes & consent compliance"
+    },
+    "public_health_advisory": {
+      "authority_id": "public_health_advisory",
+      "title": "KSPCB Central Lab & State Public Health / Air-Quality Advisory Cell",
+      "jurisdiction": "City-wide smog/inversion advisories, festival emission advisories & vulnerable-group alerts"
+    }
+  },
+  "regional_rss_feeds": [
+    {
+      "feed_id": "the_hindu_karnataka",
+      "name": "The Hindu - Karnataka",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://www.thehindu.com/news/national/karnataka/feeder/default.rss"
+    },
+    {
+      "feed_id": "deccan_herald_bengaluru",
+      "name": "Deccan Herald - Bengaluru",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://www.deccanherald.com/bengaluru.rss"
+    },
+    {
+      "feed_id": "toi_bengaluru",
+      "name": "Times of India - Bengaluru",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128833038.cms"
+    },
+    {
+      "feed_id": "prajavani_karnataka",
+      "name": "Prajavani (ಪ್ರಜಾವಾಣಿ) - Karnataka",
+      "lang": "kn",
+      "kind": "rss",
+      "url": "https://www.prajavani.net/karnataka/feed"
+    },
+    {
+      "feed_id": "vijaya_karnataka",
+      "name": "Vijaya Karnataka (ವಿಜಯ ಕರ್ನಾಟಕ)",
+      "lang": "kn",
+      "kind": "rss",
+      "url": "https://vijaykarnataka.com/rssfeedsdefault.cms"
+    },
+    {
+      "feed_id": "oneindia_kannada",
+      "name": "OneIndia Kannada (ಒನ್ ಇಂಡಿಯಾ ಕನ್ನಡ)",
+      "lang": "kn",
+      "kind": "rss",
+      "url": "https://kannada.oneindia.com/rss/feeds/kannada-news-fb.xml"
+    },
+    {
+      "feed_id": "yt_tv9_kannada",
+      "name": "TV9 Kannada Official YouTube",
+      "lang": "kn",
+      "kind": "youtube_atom",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC8dnBi4WUErqYQHZ4PfsLTg"
+    },
+    {
+      "feed_id": "yt_public_tv_kannada",
+      "name": "Public TV Kannada Official YouTube",
+      "lang": "kn",
+      "kind": "youtube_atom",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCloUu2T0zO4h3xR7fB9bY2Q"
+    },
+    {
+      "feed_id": "yt_suvarna_news",
+      "name": "Asianet Suvarna News Kannada YouTube",
+      "lang": "kn",
+      "kind": "youtube_atom",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC62kp10N6R11M_2mP6hS2eQ"
+    }
+  ],
+  "stations": [
+    {
+      "station_id": "ka_blr_peenya",
+      "cpcb_station_code": "site_309",
+      "openaq_location_id": 5610,
+      "name": "Peenya",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 13.0270,
+      "lon": 77.4940,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Peenya & BBMP Dasarahalli Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Peenya", "Peenya Industrial Area", "Dasarahalli", "Jalahalli", "Bengaluru"],
+        "kn": ["ಪೀಣ್ಯ", "ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ", "ದಾಸರಹಳ್ಳಿ", "ಜಾಲಹಳ್ಳಿ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_btm",
+      "cpcb_station_code": "site_308",
+      "openaq_location_id": 5609,
+      "name": "BTM Layout",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9135,
+      "lon": 77.5951,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Bengaluru South & BBMP Bommanahalli Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["BTM Layout", "Madiwala", "Bannerghatta Road", "Bengaluru South", "Bengaluru"],
+        "kn": ["ಬಿಟಿಎಂ ಲೇಔಟ್", "ಮಡಿವಾಳ", "ಬನ್ನೇರುಘಟ್ಟ ರಸ್ತೆ", "ದಕ್ಷಿಣ ಬೆಂಗಳೂರು", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_silk_board",
+      "cpcb_station_code": "site_1553",
+      "openaq_location_id": 8192,
+      "name": "Silk Board",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9176,
+      "lon": 77.6238,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - HSR / Sarjapur & BBMP South-East Traffic Cell",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Silk Board", "Central Silk Board", "HSR Layout", "Hosur Road", "Bengaluru"],
+        "kn": ["ಸಿಲ್ಕ್ ಬೋರ್ಡ್", "ಎಚ್ಎಸ್ಆರ್ ಲೇಔಟ್", "ಹೊಸೂರು ರಸ್ತೆ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_hebbal",
+      "cpcb_station_code": "site_1555",
+      "openaq_location_id": 8194,
+      "name": "Hebbal",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 13.0355,
+      "lon": 77.5756,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Yelahanka & BBMP Byatarayanapura Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Hebbal", "Hebbal Flyover", "Bellary Road", "RT Nagar", "Bengaluru"],
+        "kn": ["ಹೆಬ್ಬಾಳ", "ಹೆಬ್ಬಾಳ ಮೇಲ್ಸೇತುವೆ", "ಬಳ್ಳಾರಿ ರಸ್ತೆ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_jayanagar",
+      "cpcb_station_code": "site_1554",
+      "openaq_location_id": 8193,
+      "name": "Jayanagar 5th Block",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9209,
+      "lon": 77.5849,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Bengaluru South & BBMP South Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Jayanagar", "Jayanagar 5th Block", "JP Nagar", "Banashankari", "Bengaluru"],
+        "kn": ["ಜಯನಗರ", "ಜಯನಗರ 5ನೇ ಬ್ಲಾಕ್", "ಜೆಪಿ ನಗರ", "ಬನಶಂಕರಿ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_hombegowda",
+      "cpcb_station_code": "site_1556",
+      "openaq_location_id": 8195,
+      "name": "Hombegowda Nagar",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9389,
+      "lon": 77.5902,
+      "zone_type": "background",
+      "tier": "core",
+      "authority": "KSPCB Central Lab & BBMP Chickpet / South Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Hombegowda Nagar", "NIMHANS", "Wilson Garden", "Lalbagh", "Bengaluru"],
+        "kn": ["ಹೊಂಬೇಗೌಡ ನಗರ", "ನಿಮ್ಹಾನ್ಸ್", "ವಿಲ್ಸನ್ ಗಾರ್ಡನ್", "ಲಾಲ್‌ಬಾಗ್", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_kadubeesanahalli",
+      "cpcb_station_code": "site_307",
+      "openaq_location_id": 5608,
+      "name": "BWSSB Kadubeesanahalli",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9352,
+      "lon": 77.6889,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Mahadevapura & BBMP Mahadevapura Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Kadubeesanahalli", "Marathahalli", "Bellandur", "Outer Ring Road", "Whitefield Corridor", "Bengaluru"],
+        "kn": ["ಕಾಡುಬೀಸನಹಳ್ಳಿ", "ಮಾರತ್ತಹಳ್ಳಿ", "ಬೆಳ್ಳಂದೂರು", "ಹೊರ ವರ್ತುಲ ರಸ್ತೆ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_city_railway",
+      "cpcb_station_code": "site_310",
+      "openaq_location_id": 5611,
+      "name": "City Railway Station",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9781,
+      "lon": 77.5697,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "KSPCB Central Office & BBMP West / Gandhinagar Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["City Railway Station", "Majestic", "KSR Bengaluru", "Gandhinagar", "Bengaluru"],
+        "kn": ["ಮೆಜೆಸ್ಟಿಕ್", "ನಗರ ರೈಲು ನಿಲ್ದಾಣ", "ಗಾಂಧಿನಗರ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_sanegurava",
+      "cpcb_station_code": "site_311",
+      "openaq_location_id": 5612,
+      "name": "Sanegurava Halli",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9918,
+      "lon": 77.5285,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Nisarga Bhavan & BBMP West Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Sanegurava Halli", "Basaveshwaranagar", "Rajajinagar", "Kamakshipalya", "Bengaluru"],
+        "kn": ["ಸಾಣೇಗುರುವನಹಳ್ಳಿ", "ಬಸವೇಶ್ವರನಗರ", "ರಾಜಾಜಿನಗರ", "ಕಾಮಾಕ್ಷಿಪಾಳ್ಯ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_rvce_mailasandra",
+      "cpcb_station_code": "site_5261",
+      "openaq_location_id": 10914,
+      "name": "RVCE Mailasandra",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9237,
+      "lon": 77.4987,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Rajarajeshwari Nagar & BBMP RR Nagar Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["RVCE Mailasandra", "Kengeri", "Mysore Road", "Rajarajeshwari Nagar", "Bengaluru"],
+        "kn": ["ಮೈಲಸಂದ್ರ", "ಕೆಂಗೇರಿ", "ಮೈಸೂರು ರಸ್ತೆ", "ರಾಜರಾಜೇಶ್ವರಿ ನಗರ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_mys_hebbal",
+      "cpcb_station_code": "site_5108",
+      "openaq_location_id": 9821,
+      "name": "Hebbal 1st Stage",
+      "city": "Mysuru",
+      "district": "Mysuru",
+      "lat": 12.3526,
+      "lon": 76.6098,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Mysuru & Mysuru City Corporation (MCC)",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Mysuru", "Mysore", "Hebbal Industrial Area Mysuru", "Metagalli"],
+        "kn": ["ಮೈಸೂರು", "ಹೆಬ್ಬಾಳ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ ಮೈಸೂರು", "ಮೇಟಗಳ್ಳಿ"]
+      }
+    },
+    {
+      "station_id": "ka_mng_kadri",
+      "cpcb_station_code": "site_5391",
+      "openaq_location_id": 10982,
+      "name": "Kadri",
+      "city": "Mangaluru",
+      "district": "Dakshina Kannada",
+      "lat": 12.8855,
+      "lon": 74.8559,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Mangaluru & Mangaluru City Corporation",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Mangaluru", "Mangalore", "Kadri", "Baikampady", "Dakshina Kannada"],
+        "kn": ["ಮಂಗಳೂರು", "ಕದ್ರಿ", "ಬೈಕಂಪಾಡಿ", "ದಕ್ಷಿಣ ಕನ್ನಡ"]
+      }
+    },
+    {
+      "station_id": "ka_hub_deshpande",
+      "cpcb_station_code": "site_5460",
+      "openaq_location_id": 11045,
+      "name": "Deshpande Nagar",
+      "city": "Hubballi-Dharwad",
+      "district": "Dharwad",
+      "lat": 15.3587,
+      "lon": 75.1404,
+      "zone_type": "commercial",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Hubballi-Dharwad & HDMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Hubballi", "Hubli", "Deshpande Nagar", "Gokul Road", "Hubballi-Dharwad"],
+        "kn": ["ಹುಬ್ಬಳ್ಳಿ", "ದೇಶಪಾಂಡೆ ನಗರ", "ಧಾರವಾಡ", "ಹುಬ್ಬಳ್ಳಿ-ಧಾರವಾಡ"]
+      }
+    },
+    {
+      "station_id": "ka_klb_lbs_nagar",
+      "cpcb_station_code": "site_5250",
+      "openaq_location_id": 10895,
+      "name": "Lal Bahadur Shastri Nagar",
+      "city": "Kalaburagi",
+      "district": "Kalaburagi",
+      "lat": 17.3297,
+      "lon": 76.8343,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Kalaburagi & Kalaburagi Mahanagara Palike",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Kalaburagi", "Gulbarga", "LBS Nagar", "Sedam Road"],
+        "kn": ["ಕಲಬುರಗಿ", "ಗುಲ್ಬರ್ಗಾ", "ಲಾಲ್ ಬಹದ್ದೂರ್ ಶಾಸ್ತ್ರಿ ನಗರ"]
+      }
+    },
+    {
+      "station_id": "ka_blg_ramteerth",
+      "cpcb_station_code": "site_5472",
+      "openaq_location_id": 11068,
+      "name": "Ramteerth Nagar",
+      "city": "Belagavi",
+      "district": "Belagavi",
+      "lat": 15.8825,
+      "lon": 74.5360,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Belagavi & Belagavi City Corporation",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Belagavi", "Belgaum", "Ramteerth Nagar", "Udyambag"],
+        "kn": ["ಬೆಳಗಾವಿ", "ರಾಮತೀರ್ಥ ನಗರ", "ಉದ್ಯಮಬಾಗ್"]
+      }
+    },
+    {
+      "station_id": "ka_smg_vinoba",
+      "cpcb_station_code": "site_5312",
+      "openaq_location_id": 10944,
+      "name": "Vinoba Nagar",
+      "city": "Shivamogga",
+      "district": "Shivamogga",
+      "lat": 13.9437,
+      "lon": 75.5621,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "KSPCB Regional Office - Shivamogga & Shivamogga City Corporation",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Shivamogga", "Shimoga", "Vinoba Nagar", "Machenahalli", "Bhadravathi"],
+        "kn": ["ಶಿವಮೊಗ್ಗ", "ವಿನೋಬನಗರ", "ಭದ್ರಾವತಿ"]
+      }
+    },
+    {
+      "station_id": "ka_blr_whitefield",
+      "cpcb_station_code": "site_5611",
+      "openaq_location_id": null,
+      "name": "Whitefield ITPL",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9855,
+      "lon": 77.7369,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Mahadevapura / Whitefield & BBMP Mahadevapura Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Whitefield", "ITPL", "Export Promotion Industrial Park", "Hoodi", "Bengaluru"],
+        "kn": ["ವೈಟ್‌ಫೀಲ್ಡ್", "ಐಟಿಪಿಎಲ್", "ಹೂಡಿ", "ಮಹದೇವಪುರ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_bapuji_nagar",
+      "cpcb_station_code": "site_1552",
+      "openaq_location_id": 8191,
+      "name": "Bapuji Nagar",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.9519,
+      "lon": 77.5398,
+      "zone_type": "commercial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Bengaluru West & BBMP Vijayanagar Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Bapuji Nagar", "Mysore Road", "Deepanjali Nagar", "Nayandahalli", "Bengaluru"],
+        "kn": ["ಬಾಪೂಜಿನಗರ", "ಮೈಸೂರು ರಸ್ತೆ", "ನಾಯಂಡಹಳ್ಳಿ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_kasturi_nagar",
+      "cpcb_station_code": "site_5601",
+      "openaq_location_id": null,
+      "name": "Kasturi Nagar",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 13.0049,
+      "lon": 77.6610,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Bengaluru East & BBMP East Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Kasturi Nagar", "KR Puram", "Benniganahalli", "Tin Factory", "Bengaluru"],
+        "kn": ["ಕಸ್ತೂರಿ ನಗರ", "ಕೆಆರ್ ಪುರಂ", "ಬೆನ್ನಿಗಾನಹಳ್ಳಿ", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_blr_jigani",
+      "cpcb_station_code": "site_5604",
+      "openaq_location_id": null,
+      "name": "Jigani Industrial Area",
+      "city": "Bengaluru",
+      "district": "Bengaluru Urban",
+      "lat": 12.7816,
+      "lon": 77.6288,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Anekal / Jigani & KIADB Jigani Cell",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Jigani", "Jigani Industrial Area", "Bommasandra", "Anekal", "Electronic City"],
+        "kn": ["ಜಿಗಣಿ", "ಜಿಗಣಿ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ", "ಬೊಮ್ಮಸಂದ್ರ", "ಆನೇಕಲ್", "ಬೆಂಗಳೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_dwd_lingaraj",
+      "cpcb_station_code": "site_5462",
+      "openaq_location_id": null,
+      "name": "Lingaraj Nagar",
+      "city": "Hubballi-Dharwad",
+      "district": "Dharwad",
+      "lat": 15.4589,
+      "lon": 75.0078,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Dharwad & HDMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Dharwad", "Lingaraj Nagar", "Belur Industrial Area", "Hubballi-Dharwad"],
+        "kn": ["ಧಾರವಾಡ", "ಲಿಂಗರಾಜ ನಗರ", "ಬೇಲೂರು ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ"]
+      }
+    },
+    {
+      "station_id": "ka_klb_basaveshwara",
+      "cpcb_station_code": "site_5618",
+      "openaq_location_id": null,
+      "name": "Basaveshwara Hospital",
+      "city": "Kalaburagi",
+      "district": "Kalaburagi",
+      "lat": 17.3241,
+      "lon": 76.8266,
+      "zone_type": "commercial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Kalaburagi & Kalaburagi Mahanagara Palike",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Kalaburagi", "Gulbarga", "Basaveshwara Hospital", "Sedam Road"],
+        "kn": ["ಕಲಬುರಗಿ", "ಬಸವೇಶ್ವರ ಆಸ್ಪತ್ರೆ", "ಗುಲ್ಬರ್ಗಾ"]
+      }
+    },
+    {
+      "station_id": "ka_dvg_devraj_urs",
+      "cpcb_station_code": "site_5301",
+      "openaq_location_id": null,
+      "name": "Devaraj Urs Badavane",
+      "city": "Davanagere",
+      "district": "Davanagere",
+      "lat": 14.4644,
+      "lon": 75.9218,
+      "zone_type": "commercial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Davanagere & Davanagere Mahanagara Palike",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Davanagere", "Davangere", "Devaraj Urs Badavane", "Harihar"],
+        "kn": ["ದಾವಣಗೆರೆ", "ದೇವರಾಜ ಅರಸು ಬಡಾವಣೆ", "ಹರಿಹರ"]
+      }
+    },
+    {
+      "station_id": "ka_bly_parvathi_nagar",
+      "cpcb_station_code": "site_5488",
+      "openaq_location_id": null,
+      "name": "Parvathi Nagar",
+      "city": "Ballari",
+      "district": "Ballari",
+      "lat": 15.1489,
+      "lon": 76.9214,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Ballari & Ballari City Corporation",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Ballari", "Bellary", "Parvathi Nagar", "Toranagallu", "Sponge Iron"],
+        "kn": ["ಬಳ್ಳಾರಿ", "ಪಾರ್ವತಿ ನಗರ", "ತೋರಣಗಲ್ಲು"]
+      }
+    },
+    {
+      "station_id": "ka_vjp_ibrahimpur",
+      "cpcb_station_code": "site_5380",
+      "openaq_location_id": null,
+      "name": "Ibrahimpur",
+      "city": "Vijayapura",
+      "district": "Vijayapura",
+      "lat": 16.8178,
+      "lon": 75.7240,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Vijayapura & Vijayapura Mahanagara Palike",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Vijayapura", "Bijapur", "Ibrahimpur"],
+        "kn": ["ವಿಜಯಪುರ", "ಬಿಜಾಪುರ", "ಇಬ್ರಾಹಿಂಪುರ"]
+      }
+    },
+    {
+      "station_id": "ka_rcr_haji_colony",
+      "cpcb_station_code": "site_5345",
+      "openaq_location_id": null,
+      "name": "Haji Colony",
+      "city": "Raichur",
+      "district": "Raichur",
+      "lat": 16.2076,
+      "lon": 77.3463,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Raichur & Raichur CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Raichur", "Haji Colony", "RTPS Shaktinagar", "Raichur Thermal Power"],
+        "kn": ["ರಾಯಚೂರು", "ಶಕ್ತಿನಗರ", "ಹಾಜಿ ಕಾಲೋನಿ"]
+      }
+    },
+    {
+      "station_id": "ka_bdr_naubad",
+      "cpcb_station_code": "site_5495",
+      "openaq_location_id": null,
+      "name": "Naubad",
+      "city": "Bidar",
+      "district": "Bidar",
+      "lat": 17.9229,
+      "lon": 77.4981,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Bidar & Bidar CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Bidar", "Naubad", "Kolhar Industrial Area"],
+        "kn": ["ಬೀದರ್", "ನೌಬಾದ್", "ಕೊಳಾರ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ"]
+      }
+    },
+    {
+      "station_id": "ka_tmk_antharasanahalli",
+      "cpcb_station_code": "site_5360",
+      "openaq_location_id": null,
+      "name": "Antharasanahalli",
+      "city": "Tumakuru",
+      "district": "Tumakuru",
+      "lat": 13.3702,
+      "lon": 77.1010,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Tumakuru & Tumakuru Mahanagara Palike",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Tumakuru", "Tumkur", "Antharasanahalli Industrial Area", "Vasanthanarasapura"],
+        "kn": ["ತುಮಕೂರು", "ಅಂತರಸನಹಳ್ಳಿ", "ವಸಂತನರಸಾಪುರ"]
+      }
+    },
+    {
+      "station_id": "ka_klr_tamaka",
+      "cpcb_station_code": "site_5372",
+      "openaq_location_id": null,
+      "name": "Tamaka",
+      "city": "Kolar",
+      "district": "Kolar",
+      "lat": 13.1367,
+      "lon": 78.1592,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Kolar & Kolar CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Kolar", "Tamaka", "Narasapura Industrial Area", "Malur"],
+        "kn": ["ಕೋಲಾರ", "ಟಮಕ", "ನರಸಾಪುರ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ"]
+      }
+    },
+    {
+      "station_id": "ka_ckb_chikkaballapur",
+      "cpcb_station_code": "site_5290",
+      "openaq_location_id": null,
+      "name": "Chikkaballapur Urban",
+      "city": "Chikkaballapur",
+      "district": "Chikkaballapur",
+      "lat": 13.4355,
+      "lon": 77.7315,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Chikkaballapur & Chikkaballapur CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Chikkaballapur", "Chikkaballapura", "Nandi Hills"],
+        "kn": ["ಚಿಕ್ಕಬಳ್ಳಾಪುರ", "ನಂದಿ ಬೆಟ್ಟ"]
+      }
+    },
+    {
+      "station_id": "ka_ckm_kalyana_nagar",
+      "cpcb_station_code": "site_5285",
+      "openaq_location_id": null,
+      "name": "Kalyana Nagar",
+      "city": "Chikkamagaluru",
+      "district": "Chikkamagaluru",
+      "lat": 13.3161,
+      "lon": 75.7720,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Chikkamagaluru & Chikkamagaluru CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Chikkamagaluru", "Chikmagalur", "Kalyana Nagar"],
+        "kn": ["ಚಿಕ್ಕಮಗಳೂರು", "ಕಲ್ಯಾಣ ನಗರ"]
+      }
+    },
+    {
+      "station_id": "ka_hsn_bm_road",
+      "cpcb_station_code": "site_5320",
+      "openaq_location_id": null,
+      "name": "B.M. Road",
+      "city": "Hassan",
+      "district": "Hassan",
+      "lat": 13.0033,
+      "lon": 76.1004,
+      "zone_type": "traffic",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Hassan & Hassan CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Hassan", "BM Road Hassan", "KIADB Growth Centre Hassan"],
+        "kn": ["ಹಾಸನ", "ಬಿಎಂ ರಸ್ತೆ ಹಾಸನ"]
+      }
+    },
+    {
+      "station_id": "ka_udp_brahmagiri",
+      "cpcb_station_code": "site_5410",
+      "openaq_location_id": null,
+      "name": "Brahmagiri",
+      "city": "Udupi",
+      "district": "Udupi",
+      "lat": 13.3389,
+      "lon": 74.7421,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Udupi & Udupi CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Udupi", "Brahmagiri", "Manipal", "Padubidri"],
+        "kn": ["ಉಡುಪಿ", "ಬ್ರಹ್ಮಗಿರಿ", "ಮಣಿಪಾಲ"]
+      }
+    },
+    {
+      "station_id": "ka_krw_kaiga_road",
+      "cpcb_station_code": "site_5422",
+      "openaq_location_id": null,
+      "name": "Kaiga Road",
+      "city": "Karwar",
+      "district": "Uttara Kannada",
+      "lat": 14.8136,
+      "lon": 74.1297,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Karwar & Karwar CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Karwar", "Habbuwada", "Uttara Kannada", "Dandeli"],
+        "kn": ["ಕಾರವಾರ", "ಉತ್ತರ ಕನ್ನಡ", "ದಾಂಡೇಲಿ"]
+      }
+    },
+    {
+      "station_id": "ka_mdk_stuart_hill",
+      "cpcb_station_code": "site_5435",
+      "openaq_location_id": null,
+      "name": "Stuart Hill",
+      "city": "Madikeri",
+      "district": "Kodagu",
+      "lat": 12.4244,
+      "lon": 75.7382,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Kodagu (Madikeri) & Madikeri CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Madikeri", "Coorg", "Kodagu", "Stuart Hill"],
+        "kn": ["ಮಡಿಕೇರಿ", "ಕೊಡಗು", "ಸ್ಟುವರ್ಟ್ ಹಿಲ್"]
+      }
+    },
+    {
+      "station_id": "ka_gdg_panchal_nagar",
+      "cpcb_station_code": "site_5448",
+      "openaq_location_id": null,
+      "name": "Panchal Nagar",
+      "city": "Gadag",
+      "district": "Gadag",
+      "lat": 15.4298,
+      "lon": 75.6297,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Gadag & Gadag-Betageri CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Gadag", "Betageri", "Panchal Nagar"],
+        "kn": ["ಗದಗ", "ಬೆಟಗೇರಿ", "ಪಾಂಚಾಲ ನಗರ"]
+      }
+    },
+    {
+      "station_id": "ka_bgk_vidyagiri",
+      "cpcb_station_code": "site_5388",
+      "openaq_location_id": null,
+      "name": "Vidyagiri",
+      "city": "Bagalkote",
+      "district": "Bagalkote",
+      "lat": 16.1726,
+      "lon": 75.6557,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Bagalkote & Bagalkote CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Bagalkote", "Bagalkot", "Vidyagiri", "Navanagar"],
+        "kn": ["ಬಾಗಲಕೋಟೆ", "ವಿದ್ಯಾಗಿರಿ", "ನವನಗರ"]
+      }
+    },
+    {
+      "station_id": "ka_kpl_diwator_nagar",
+      "cpcb_station_code": "site_5480",
+      "openaq_location_id": null,
+      "name": "Diwator Nagar",
+      "city": "Koppal",
+      "district": "Koppal",
+      "lat": 15.3505,
+      "lon": 76.1548,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Koppal & Koppal CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Koppal", "Diwator Nagar", "Ginigera", "Sponge Iron Koppal"],
+        "kn": ["ಕೊಪ್ಪಳ", "ಗಿಣಿಗೇರಾ", "ದಿವಟರ ನಗರ"]
+      }
+    },
+    {
+      "station_id": "ka_hvr_ashwini_nagar",
+      "cpcb_station_code": "site_5455",
+      "openaq_location_id": null,
+      "name": "Ashwini Nagar",
+      "city": "Haveri",
+      "district": "Haveri",
+      "lat": 14.7951,
+      "lon": 75.3991,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Haveri & Haveri CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Haveri", "Ashwini Nagar", "Ranebennur"],
+        "kn": ["ಹಾವೇರಿ", "ಅಶ್ವಿನಿ ನಗರ", "ರಾಣೇಬೆನ್ನೂರು"]
+      }
+    },
+    {
+      "station_id": "ka_rmn_vijaynagar",
+      "cpcb_station_code": "site_5275",
+      "openaq_location_id": null,
+      "name": "Vijayanagar",
+      "city": "Ramanagara",
+      "district": "Ramanagara",
+      "lat": 12.7209,
+      "lon": 77.2799,
+      "zone_type": "traffic",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Ramanagara & Ramanagara CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Ramanagara", "Bidadi", "Bidadi Industrial Area", "Channapatna"],
+        "kn": ["ರಾಮನಗರ", "ಬಿಡದಿ", "ಬಿಡದಿ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ", "ಚನ್ನಪಟ್ಟಣ"]
+      }
+    },
+    {
+      "station_id": "ka_ydg_collectorate",
+      "cpcb_station_code": "site_5352",
+      "openaq_location_id": null,
+      "name": "Collectorate Campus",
+      "city": "Yadgir",
+      "district": "Yadgir",
+      "lat": 16.7700,
+      "lon": 77.1376,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Yadgir & Yadgir CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Yadgir", "Yadagiri", "Kadechur Industrial Area"],
+        "kn": ["ಯಾದಗಿರಿ", "ಕಡೇಚೂರು ಕೈಗಾರಿಕಾ ಪ್ರದೇಶ"]
+      }
+    },
+    {
+      "station_id": "ka_cmr_urban",
+      "cpcb_station_code": "site_5120",
+      "openaq_location_id": null,
+      "name": "Chamarajanagar Urban",
+      "city": "Chamarajanagar",
+      "district": "Chamarajanagar",
+      "lat": 11.9261,
+      "lon": 76.9437,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "KSPCB Regional Office - Chamarajanagar & Chamarajanagar CMC",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "kn"],
+      "local_search_aliases": {
+        "en": ["Chamarajanagar", "Kollegal", "BRT Hills"],
+        "kn": ["ಚಾಮರಾಜನಗರ", "ಕೊಳ್ಳೇಗಾಲ"]
+      }
+    }
+  ]
+}
