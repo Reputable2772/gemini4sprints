@@ -1,0 +1,42 @@
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Nix & direnv
+.direnv/
+result
+result-*
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+backend/.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local SQLite / DuckDB runtime journals
+*.db-shm
+*.db-wal
+*.db-journal
+*.duckdb.wal
+data/parquet/
+data/*.db
+
+# OS & Editor artifacts
+.DS_Store
+*.swp
+*~
+
