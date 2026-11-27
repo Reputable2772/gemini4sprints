@@ -39,4 +39,5 @@ data/*.db
 .DS_Store
 *.swp
 *~
+*.zip
 
