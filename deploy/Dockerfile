@@ -1,10 +1,9 @@
-# syntax=docker/dockerfile:1
-# Multi-stage Cloud Run container for Karnataka Air-Quality Anomaly Investigator
+# Multi-stage Cloud Run & Podman container for Karnataka Air-Quality Anomaly Investigator
 
 # -----------------------------------------------------------------------------
 # Stage 1: Build React + TypeScript + Tailwind SPA (`frontend/dist`)
 # -----------------------------------------------------------------------------
-FROM node:22-slim AS frontend-builder
+FROM docker.io/library/node:22-slim AS frontend-builder
 
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
@@ -18,7 +17,7 @@ RUN npm run build
 # -----------------------------------------------------------------------------
 # Stage 2: Python 3.12 + uv + yt-dlp + Seeded Parquet/SQLite + FastAPI Runtime
 # -----------------------------------------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM docker.io/library/python:3.12-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
@@ -40,19 +39,23 @@ COPY scripts/ ./scripts/
 COPY backend/app/ ./backend/app/
 COPY --from=frontend-builder /build/frontend/dist ./frontend/dist
 
-# Ensure yt-dlp binary from venv is on PATH for subprocess YouTube discovery
+# Ensure yt-dlp and Python binaries from venv are on PATH for runtime & seeding
 ENV PATH="/app/backend/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     PORT=8080
 
 # Pre-seed Karnataka Parquet telemetry, Golden Scenarios, and Curated Precedents at build time
-# (FastAPI lifespan also auto-seeds on startup if /app/data is mounted empty)
+# Automatically falls back to --offline if external weather APIs are unreachable in build network
 RUN mkdir -p /app/data/parquet && \
     if [ -f /app/scripts/seed_karnataka_data.py ]; then \
-        cd /app/backend && python ../scripts/seed_karnataka_data.py; \
+        cd /app/backend && \
+        (python ../scripts/seed_karnataka_data.py || python ../scripts/seed_karnataka_data.py --offline); \
     fi
 
 WORKDIR /app/backend
 EXPOSE 8080
 
-CMD ["sh", "-c", "if [ ! -f /app/data/parquet/telemetry.parquet ] && [ -f /app/scripts/seed_karnataka_data.py ]; then python ../scripts/seed_karnataka_data.py; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8080/api/health >/dev/null || exit 1
+
+CMD ["sh", "-c", "if [ ! -f /app/data/parquet/telemetry.parquet ] && [ -f /app/scripts/seed_karnataka_data.py ]; then python ../scripts/seed_karnataka_data.py --if-missing || python ../scripts/seed_karnataka_data.py --offline --if-missing; fi && exec uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8080}"]
