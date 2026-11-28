@@ -14,8 +14,9 @@ import {
   type SeverityLevel,
   type TimeseriesPoint,
 } from '../types/api';
+import { MinimalistSourceList } from './ActiveInvestigationView';
 import { formatReadableIstDateTime } from './HistoryScrubberBar';
-import { degToCardinal } from './SituationalMapView';
+import { cleanEpisodeSummary, cleanEpisodeTitle, degToCardinal } from './SituationalMapView';
 
 /**
  * Converts standalone inline `[C1]`, `[C2]` citation markers inside markdown text
@@ -819,87 +820,27 @@ export const FinalBriefView: React.FC<FinalBriefViewProps> = ({
               <SpikeVsBaselineChart points={baselineCurve} />
             </div>
 
-            {/* 4. Verified Evidence & Sources (2-col Clickable Bilingual Grid) */}
-            <div className="flex flex-col gap-gutter-sm">
-              <h3 className="font-title text-title-md text-on-surface tabular-nums">
-                Verified Evidence &amp; Sources ({dossier.citations.length})
-              </h3>
+            {/* 4. Sources (Apple-Minimalist Hairline List) */}
+            <div className="flex flex-col gap-gutter-xs">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <h3 className="font-title text-title-md text-on-surface">Sources</h3>
+                {dossier.citations.length > 0 && (
+                  <span className="font-mono text-mono-sm text-on-surface-variant/70 tabular-nums">
+                    {dossier.citations.length}
+                  </span>
+                )}
+              </div>
               {dossier.citations.length === 0 ? (
-                <p className="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md font-body text-body-md text-on-surface-variant">
-                  Assessment derived from direct station physics; no external reports matched this
-                  window.
+                <p className="border-t border-outline-variant/45 py-2.5 text-[13px] text-on-surface-variant/75">
+                  Derived from on-site station telemetry.
                 </p>
               ) : (
-                <div className="grid grid-cols-1 gap-gutter-sm sm:grid-cols-2">
-                  {dossier.citations.map((cit) => {
-                    const isExternal =
-                      cit.url.startsWith('http://') || cit.url.startsWith('https://');
-                    const isHighlighted = highlightedCitationId === cit.citation_id;
-
-                    return (
-                      <article
-                        key={cit.citation_id}
-                        id={`citation-${cit.citation_id}`}
-                        data-testid={`citation-item-${cit.citation_id}`}
-                        className={`print-avoid-break print-surface flex flex-col gap-gutter-xs rounded-sm border p-gutter-md transition-colors duration-state-change ${
-                          isHighlighted
-                            ? 'border-primary bg-pivot-container/50'
-                            : 'border-outline-variant bg-surface-container-low'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-gutter-xs">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-mono text-mono-sm font-semibold text-primary">
-                              [{cit.citation_id}]
-                            </span>
-                            <span className="rounded-sm border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label text-[11px] text-on-surface-variant">
-                              {cit.language === 'kn' ? 'ಕನ್ನಡ' : cit.language.toUpperCase()}
-                            </span>
-                            {cit.source_type === 'youtube_video' && (
-                              <span className="inline-flex items-center gap-0.5 rounded-sm bg-severity-extreme-container px-1.5 py-0.5 font-label text-[11px] text-on-severity-extreme-container">
-                                <span
-                                  className="material-symbols-outlined text-[12px]"
-                                  aria-hidden="true"
-                                >
-                                  smart_display
-                                </span>
-                                <span>Video</span>
-                              </span>
-                            )}
-                          </div>
-                          <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                            {formatIstShortClock(cit.published_at)}
-                          </span>
-                        </div>
-
-                        {isExternal ? (
-                          <a
-                            href={cit.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="print-citation-link font-kannada-safe inline-flex items-center gap-1 font-label text-label-lg text-primary hover:underline"
-                          >
-                            <span>{cit.title}</span>
-                            <span
-                              className="material-symbols-outlined no-print shrink-0 text-[14px]"
-                              aria-hidden="true"
-                            >
-                              open_in_new
-                            </span>
-                          </a>
-                        ) : (
-                          <div className="font-kannada-safe font-label text-label-lg text-on-surface">
-                            {cit.title}
-                          </div>
-                        )}
-
-                        <p className="font-kannada-safe font-body text-body-md text-on-surface-variant">
-                          {cit.snippet}
-                        </p>
-                      </article>
-                    );
-                  })}
-                </div>
+                <MinimalistSourceList
+                  citations={dossier.citations}
+                  rowTestIdPrefix="citation-item"
+                  withAnchorIds
+                  highlightedCitationId={highlightedCitationId}
+                />
               )}
             </div>
 
@@ -938,11 +879,11 @@ export const FinalBriefView: React.FC<FinalBriefViewProps> = ({
                             )}
                           </div>
                           <div className="font-kannada-safe mt-1 font-label text-label-lg text-on-surface">
-                            {String(prec.approximate_cause_title ?? 'Past Episode')}
+                            {cleanEpisodeTitle(String(prec.approximate_cause_title ?? 'Past Episode'))}
                           </div>
                           {typeof prec.approximate_cause_summary === 'string' && (
                             <p className="font-kannada-safe mt-0.5 font-body text-body-md text-on-surface-variant">
-                              {prec.approximate_cause_summary}
+                              {cleanEpisodeSummary(prec.approximate_cause_summary)}
                             </p>
                           )}
                         </div>
@@ -1033,7 +974,7 @@ export const FinalBriefView: React.FC<FinalBriefViewProps> = ({
               </div>
               <h2 className="mt-1 font-title text-title-md text-on-surface">{authorityTitle}</h2>
               <p className="mt-1 font-body text-body-md text-on-surface-variant">
-                {dossier.authority_recommendation.rationale}
+                {cleanEpisodeSummary(dossier.authority_recommendation.rationale)}
               </p>
             </div>
 
@@ -1062,7 +1003,7 @@ export const FinalBriefView: React.FC<FinalBriefViewProps> = ({
                       </span>
                     </div>
                     <p className="font-kannada-safe font-body text-body-md text-on-surface-variant">
-                      {actionText}
+                      {cleanEpisodeSummary(actionText)}
                     </p>
                   </div>
                 );

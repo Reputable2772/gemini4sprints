@@ -93,7 +93,50 @@ class RegionRegistry:
         effective_id = region_id or get_settings().DEFAULT_REGION_ID
         self.get_region(effective_id)
         with self._lock:
-            return self._station_index.get(effective_id, {}).get(station_id)
+            st = self._station_index.get(effective_id, {}).get(station_id)
+            if st is not None:
+                return st
+            # Fallback: search across all configured regions if station_id belongs to another region
+            for candidate_rid in self.list_regions():
+                if candidate_rid == effective_id:
+                    continue
+                try:
+                    self.get_region(candidate_rid)
+                except FileNotFoundError:
+                    continue
+                cand = self._station_index.get(candidate_rid, {}).get(station_id)
+                if cand is not None:
+                    return cand
+            return None
+
+    def resolve_station_region(
+        self,
+        station_id: str,
+        preferred_region_id: str | None = None,
+    ) -> tuple[RegionConfig, StationMetadata] | None:
+        """Resolve both the owning `RegionConfig` and `StationMetadata` for `station_id`."""
+        effective_id = preferred_region_id or get_settings().DEFAULT_REGION_ID
+        try:
+            reg = self.get_region(effective_id)
+            with self._lock:
+                st = self._station_index.get(effective_id, {}).get(station_id)
+                if st is not None:
+                    return reg, st
+        except FileNotFoundError:
+            pass
+
+        for candidate_rid in self.list_regions():
+            if candidate_rid == effective_id:
+                continue
+            try:
+                reg = self.get_region(candidate_rid)
+                with self._lock:
+                    st = self._station_index.get(candidate_rid, {}).get(station_id)
+                    if st is not None:
+                        return reg, st
+            except FileNotFoundError:
+                continue
+        return None
 
     def require_station(
         self,

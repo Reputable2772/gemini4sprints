@@ -521,20 +521,36 @@ async def discover_and_analyze_youtube(
     city = _station_attr(station, "city", "Bengaluru")
     aliases = _station_attr(station, "local_search_aliases", {}) or {}
     en_aliases = list(aliases.get("en") or [station_name, city])
+    hi_aliases = list(aliases.get("hi") or [])
     kn_aliases = list(aliases.get("kn") or [])
+    has_hindi = bool(hi_aliases)
+    local_lang = "hi" if has_hindi else "kn"
 
     en_query = (
         focus_queries_en[0].strip()
         if focus_queries_en and focus_queries_en[0].strip()
         else f"{en_aliases[0]} {city} air pollution smoke fire news"
     )
-    kn_alias = kn_aliases[0] if kn_aliases else city
-    kn_query = (
-        focus_queries_kn[0].strip()
-        if focus_queries_kn and focus_queries_kn[0].strip()
-        else f"{kn_alias} ವಾಯು ಮಾಲಿನ್ಯ ಹೊಗೆ ಬೆಂಕಿ ಸುದ್ದಿ"
+    if has_hindi:
+        hi_alias = hi_aliases[0] if hi_aliases else city
+        kn_query = (
+            focus_queries_kn[0].strip()
+            if focus_queries_kn and focus_queries_kn[0].strip()
+            else f"{hi_alias} वायु प्रदूषण धुआं आग समाचार"
+        )
+    else:
+        kn_alias = kn_aliases[0] if kn_aliases else city
+        kn_query = (
+            focus_queries_kn[0].strip()
+            if focus_queries_kn and focus_queries_kn[0].strip()
+            else f"{kn_alias} ವಾಯು ಮಾಲಿನ್ಯ ಹೊಗೆ ಬೆಂಕಿ ಸುದ್ದಿ"
+        )
+    match_terms = (
+        en_aliases
+        + hi_aliases
+        + kn_aliases
+        + ["pollution", "smoke", "fire", "ವಾಯು ಮಾಲಿನ್ಯ", "ಹೊಗೆ", "ಬೆಂಕಿ", "प्रदूषण", "धुआं"]
     )
-    match_terms = en_aliases + kn_aliases + ["pollution", "smoke", "fire", "ವಾಯು ಮಾಲಿನ್ಯ", "ಹೊಗೆ", "ಬೆಂಕಿ"]
 
     fingerprint = json.dumps(
         {
@@ -581,7 +597,7 @@ async def discover_and_analyze_youtube(
             warning_strings = list(cached_discovery.get("warnings", []))
         else:
             ytdlp_task = _discover_via_ytdlp_search(
-                [(en_query, "en"), (kn_query, "kn")],
+                [(en_query, "en"), (kn_query, local_lang)],
                 runner,
             )
             web_atom_task = _discover_via_site_search_and_atom(

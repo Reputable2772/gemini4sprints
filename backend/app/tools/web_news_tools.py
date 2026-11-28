@@ -32,6 +32,7 @@ from app.tools.temporal_gate import (
 logger = logging.getLogger(__name__)
 
 _KANNADA_CHAR_RE = re.compile(r"[\u0C80-\u0CFF]")
+_HINDI_CHAR_RE = re.compile(r"[\u0900-\u097F]")
 _CIVIC_DOMAINS = (
     "kspcb.karnataka.gov.in",
     "karnataka.gov.in",
@@ -39,6 +40,11 @@ _CIVIC_DOMAINS = (
     "cpcb.nic.in",
     "data.gov.in",
     "parivesh.nic.in",
+    "dpcc.delhigovt.nic.in",
+    "caqm.nic.in",
+    "mcdonline.nic.in",
+    "ndmc.gov.in",
+    "delhigovt.nic.in",
 )
 _BLOG_DOMAINS_OR_HINTS = (
     "citizenmatters.in",
@@ -56,13 +62,22 @@ DEFAULT_KANNADA_AQ_TERMS = (
     "ಬೆಂಕಿ",
     "ಕೈಗಾರಿಕೆ",
 )
+DEFAULT_HINDI_AQ_TERMS = (
+    "वायु प्रदूषण",
+    "धुआं",
+    "आग",
+    "पराली",
+    "स्मॉग",
+)
 
 
 def detect_text_language(text: str, fallback: str = "en") -> str:
-    """Return ``'kn'`` when Kannada script codepoints are present, else ``fallback``."""
+    """Return ``'kn'`` or ``'hi'`` when Kannada or Devanagari script codepoints are present, else ``fallback``."""
     if text and _KANNADA_CHAR_RE.search(text):
         return "kn"
-    return fallback if fallback in ("en", "kn", "other") else "en"
+    if text and _HINDI_CHAR_RE.search(text):
+        return "hi"
+    return fallback if fallback in ("en", "kn", "hi", "other") else "en"
 
 
 def classify_citation_source_type(url: str, default_type: str = "news") -> str:
@@ -310,19 +325,23 @@ async def _search_google_news_rss(
     queries_kn: list[str],
     fence: TemporalFence,
     client: httpx.AsyncClient,
+    local_lang: str = "kn",
 ) -> tuple[list[dict[str, Any]], list[ToolWarning]]:
-    """Query Google News RSS in ``en-IN`` and ``kn`` with ``after:``/``before:`` bounds."""
+    """Query Google News RSS in ``en-IN`` and ``kn``/``hi`` with ``after:``/``before:`` bounds."""
     candidates: list[dict[str, Any]] = []
     warnings: list[ToolWarning] = []
 
     after_str = fence.window_start_ts.strftime("%Y-%m-%d")
     before_str = (fence.window_end_ts + timedelta(days=1)).strftime("%Y-%m-%d")
 
+    local_hl = "hi" if local_lang == "hi" else "kn"
+    local_ceid = "IN:hi" if local_lang == "hi" else "IN:kn"
+
     tasks_spec: list[tuple[str, str, str, str]] = []
     for q in queries_en[:2]:
         tasks_spec.append((q, "en", "en-IN", "IN:en"))
     for q in queries_kn[:2]:
-        tasks_spec.append((q, "kn", "kn", "IN:kn"))
+        tasks_spec.append((q, local_lang, local_hl, local_ceid))
 
     for query_text, lang_code, hl, ceid in tasks_spec:
         scoped_q = f"{query_text} after:{after_str} before:{before_str}"
@@ -522,47 +541,67 @@ def build_multilingual_search_queries(
     focus_queries_kn: list[str] | None = None,
     include_civic_notices: bool = True,
 ) -> tuple[list[str], list[str], list[tuple[str, str, str]], list[str]]:
-    """Build English, Kannada, CSE, and live-RSS keyword lists for a Karnataka station."""
+    """Build English, regional local-language (Kannada or Hindi), CSE, and live-RSS keyword lists."""
     station_name = _station_attr(station, "name", "Karnataka")
     city = _station_attr(station, "city", "Bengaluru")
     aliases = _station_attr(station, "local_search_aliases", {}) or {}
     en_aliases = list(aliases.get("en") or [station_name, city])
+    hi_aliases = list(aliases.get("hi") or [])
     kn_aliases = list(aliases.get("kn") or [])
+    has_hindi = bool(hi_aliases)
+    local_lang = "hi" if has_hindi else "kn"
 
     en_queries = [q.strip() for q in (focus_queries_en or []) if q and q.strip()]
     if not en_queries:
         primary_en = en_aliases[0] if en_aliases else station_name
+        board_en = "DPCC OR CAQM" if has_hindi else "KSPCB"
         en_queries = [
             f'"{primary_en}" "{city}" air pollution OR smoke OR fire OR AQI',
-            f'"{city}" KSPCB air quality OR industrial smoke OR waste burning',
+            f'"{city}" {board_en} air quality OR industrial smoke OR waste burning',
         ]
 
     kn_queries = [q.strip() for q in (focus_queries_kn or []) if q and q.strip()]
     if not kn_queries:
-        primary_kn = kn_aliases[0] if kn_aliases else city
-        city_kn = kn_aliases[-1] if len(kn_aliases) > 1 else primary_kn
-        kn_queries = [
-            f"{primary_kn} ವಾಯು ಮಾಲಿನ್ಯ OR ಹೊಗೆ OR ಬೆಂಕಿ",
-            f"{city_kn} ಕೈಗಾರಿಕೆ ಹೊಗೆ OR ವಾಯು ಗುಣಮಟ್ಟ",
-        ]
+        if has_hindi:
+            primary_hi = hi_aliases[0] if hi_aliases else city
+            city_hi = hi_aliases[-1] if len(hi_aliases) > 1 else primary_hi
+            kn_queries = [
+                f"{primary_hi} वायु प्रदूषण OR धुआं OR आग OR एक्यूआई",
+                f"{city_hi} फैक्ट्री धुआं OR पराली OR डीपीसीसी",
+            ]
+        else:
+            primary_kn = kn_aliases[0] if kn_aliases else city
+            city_kn = kn_aliases[-1] if len(kn_aliases) > 1 else primary_kn
+            kn_queries = [
+                f"{primary_kn} ವಾಯು ಮಾಲಿನ್ಯ OR ಹೊಗೆ OR ಬೆಂಕಿ",
+                f"{city_kn} ಕೈಗಾರಿಕೆ ಹೊಗೆ OR ವಾಯು ಗುಣಮಟ್ಟ",
+            ]
 
     cse_queries: list[tuple[str, str, str]] = [
         (en_queries[0], "en", "news"),
-        (kn_queries[0], "kn", "news"),
+        (kn_queries[0], local_lang, "news"),
     ]
     if include_civic_notices:
         primary_en = en_aliases[0] if en_aliases else station_name
-        civic_q = (
-            f"({primary_en} OR {city}) (pollution OR smoke OR notice OR inspection) "
-            "(site:kspcb.karnataka.gov.in OR site:bbmp.gov.in OR site:cpcb.nic.in)"
-        )
+        if has_hindi:
+            civic_q = (
+                f"({primary_en} OR {city}) (pollution OR smoke OR GRAP OR notice OR inspection) "
+                "(site:dpcc.delhigovt.nic.in OR site:caqm.nic.in OR site:cpcb.nic.in OR site:mcdonline.nic.in)"
+            )
+        else:
+            civic_q = (
+                f"({primary_en} OR {city}) (pollution OR smoke OR notice OR inspection) "
+                "(site:kspcb.karnataka.gov.in OR site:bbmp.gov.in OR site:cpcb.nic.in)"
+            )
         cse_queries.append((civic_q, "en", "civic_notice"))
 
     rss_match_terms = (
         en_aliases
+        + hi_aliases
         + kn_aliases
-        + ["air", "aqi", "pollution", "smoke", "fire", "smog", "kspcb"]
+        + ["air", "aqi", "pollution", "smoke", "fire", "smog", "kspcb", "dpcc", "caqm", "grap"]
         + list(DEFAULT_KANNADA_AQ_TERMS)
+        + list(DEFAULT_HINDI_AQ_TERMS)
     )
     return en_queries, kn_queries, cse_queries, rss_match_terms
 
@@ -648,8 +687,9 @@ async def search_multilingual_web_news(
         if len(en_queries) > 1:
             gdelt_queries.append(en_queries[1])
 
+        local_lang = "hi" if (_station_attr(station, "local_search_aliases", {}) or {}).get("hi") else "kn"
         cse_task = _search_google_cse(cse_queries, fence, cse_api_key or "", cse_cx or "", client)
-        gnews_task = _search_google_news_rss(en_queries, kn_queries, fence, client)
+        gnews_task = _search_google_news_rss(en_queries, kn_queries, fence, client, local_lang=local_lang)
         gdelt_task = _search_gdelt_doc_v2(gdelt_queries, fence, client)
         rss_task = _search_live_publisher_rss(
             regional_rss_feeds or [],

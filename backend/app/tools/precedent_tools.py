@@ -188,17 +188,17 @@ async def search_precedent_casebook(
 
             if corroborated_citations:
                 lead_title = corroborated_citations[0]["title"][:80]
-                cause_title = f"Approximate Cause: Historical Corroborated Episode ({lead_title})"
+                cause_title = lead_title
                 cause_summary = (
-                    f"Past spike on {ep_iso} (PM2.5={anom['peak_value']} ug/m3) matched contemporaneous "
-                    f"media coverage within bounded historical window."
+                    f"Past spike on {ep_dt.strftime('%d %b %Y')} ({anom['peak_value']} µg/m³) "
+                    "matched contemporaneous local reporting."
                 )
             else:
                 # EX-08: Unattributed (Historical) with physical signature tags
                 cause_title = "Unattributed (Historical)"
                 cause_summary = (
-                    f"Historical spike at {station_name} on {ep_iso} (peak {anom['peak_value']} ug/m3, "
-                    f"tags: {', '.join(sig_tags)}); bounded past-date media lookup returned no definitive attribution."
+                    f"Past spike at {station_name} on {ep_dt.strftime('%d %b %Y')} "
+                    f"(peak {anom['peak_value']} µg/m³) with no confirmed external report."
                 )
 
             uncataloged_results.append(
@@ -234,27 +234,51 @@ async def search_precedent_casebook(
 
     citations: list[dict[str, Any]] = []
     for idx, prec in enumerate(combined, start=1):
+        clean_title = str(prec["approximate_cause_title"]).strip()
+        for prefix in (
+            "Approximate Cause: Historical Corroborated Episode ",
+            "Approximate Corroborated Cause: ",
+            "Approximate Cause: ",
+            "Historical Corroborated Episode ",
+        ):
+            if clean_title.startswith(prefix):
+                clean_title = clean_title[len(prefix) :].strip()
+        if clean_title.startswith("(") and clean_title.endswith(")"):
+            clean_title = clean_title[1:-1].strip()
+        st_label = str(prec.get("station_name") or prec["station_id"])
+        if st_label.lower() not in clean_title.lower():
+            clean_title = f"{clean_title} — {st_label}"
+
+        ep_date = parse_utc_ts(prec["episode_ts"]).strftime("%d %b %Y")
+        tier_label = "Curated episode" if prec.get("provenance_tier") == "curated" else "Past episode"
         citations.append(
             {
                 "citation_id": f"{citation_prefix}{idx}",
                 "source_type": "precedent",
-                "title": f"{prec['approximate_cause_title']} ({prec.get('station_name') or prec['station_id']})",
+                "title": clean_title,
                 "url": f"#precedent-{prec['precedent_id']}",
                 "published_at": prec["episode_ts"],
                 "language": "en",
                 "snippet": (
-                    f"[{prec['provenance_tier']}] Peak {prec['peak_value']} ug/m3 on {prec['episode_ts']}: "
-                    f"{prec['approximate_cause_summary'][:240]}"
+                    f"{tier_label} ({ep_date}, peak {prec['peak_value']} µg/m³) — "
+                    f"{prec['approximate_cause_summary'][:220]}"
                 ),
-                "spatial_relevance": f"Historical precedent ({prec['zone_type']} zone)",
+                "spatial_relevance": f"Past episode · {st_label}",
             }
         )
 
     curated_count = sum(1 for p in combined if p.get("provenance_tier") == "curated")
-    summary = (
-        f"Retrieved {len(combined)} matching historical precedents "
-        f"({curated_count} curated, {uncataloged_researched_count} uncataloged researched <= cap {hard_cap})."
-    )
+    if not combined:
+        summary = "No matching past episodes in the casebook."
+    elif curated_count > 0:
+        summary = (
+            f"Matched {len(combined)} similar past {'episode' if len(combined) == 1 else 'episodes'} "
+            f"({curated_count} curated)."
+        )
+    else:
+        summary = (
+            f"Matched {len(combined)} similar past {'episode' if len(combined) == 1 else 'episodes'}."
+        )
 
     return {
         "matched_precedents": combined,

@@ -1302,5 +1302,125 @@ async def test_completed_investigation_checkpoint_history_thought_steps_and_base
         assert leg_dos["baseline_curve"] == []
 
 
+@pytest.mark.asyncio
+async def test_delhi_region_stations_inspector_precedents_and_investigation(
+    tmp_path: Path,
+) -> None:
+    """Verify multi-region Delhi-NCR (`region_id='delhi'`) config, stations, inspector, Hindi precedents, and cross-region resolution."""
+    cfg, _, duck, sql = _seed_test_environment(tmp_path)
+    real_regions_dir = Path(__file__).resolve().parents[2] / "config" / "regions"
+    multi_reg = RegionRegistry(regions_dir=real_regions_dir)
+    assert "delhi" in multi_reg.list_regions()
+    assert "karnataka" in multi_reg.list_regions()
+
+    delhi_cfg = multi_reg.get_region("delhi")
+    assert delhi_cfg.region_id == "delhi"
+    assert len(delhi_cfg.stations) == 20
+    assert "hi" in delhi_cfg.languages
+
+    # Seed telemetry for dl_anand_vihar and dl_wazirpur in tmp_path
+    anchor = datetime(2025, 11, 15, 1, 0, tzinfo=UTC)
+    tel_path = tmp_path / "data" / "parquet" / "telemetry.parquet"
+    t_table = pa.table(
+        {
+            "station_id": ["dl_wazirpur", "dl_wazirpur", "dl_anand_vihar", "dl_lodhi_road"],
+            "ts": [anchor - timedelta(hours=1), anchor, anchor, anchor],
+            "pm25": [198.0, 292.0, 54.0, 48.0],
+            "pm10": [254.0, 368.0, 108.0, 96.0],
+            "no2": [58.0, 71.5, 32.0, 26.0],
+            "so2": [28.6, 39.8, 8.2, 6.8],
+            "co": [1.92, 2.54, 0.85, 0.72],
+            "o3": [18.0, 18.0, 24.0, 28.0],
+            "temp_c": [17.4, 17.2, 17.6, 17.8],
+            "rh_pct": [64.0, 65.0, 62.0, 61.0],
+            "wind_speed_ms": [2.7, 2.8, 2.8, 2.6],
+            "wind_dir_deg": [302.0, 305.0, 305.0, 300.0],
+            "precip_mm": [0.0] * 4,
+            "blh_m": [300.0, 290.0, 310.0, 320.0],
+            "sensor_status": ["ok"] * 4,
+            "data_source": ["seeded_golden"] * 4,
+            "baseline_pm25_median": [58.0, 58.0, 62.0, 48.0],
+            "baseline_pm25_iqr": [20.0, 20.0, 22.0, 16.0],
+        }
+    )
+    pq.write_table(t_table, tel_path)
+    duck.refresh_views()
+
+    sql.upsert_precedent(
+        {
+            "precedent_id": "prec_dl_wazirpur_test",
+            "region_id": "delhi",
+            "station_id": "dl_wazirpur",
+            "zone_type": "industrial",
+            "episode_ts": "2024-12-12T01:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 288.0,
+            "pm25_pm10_ratio": 0.79,
+            "rh_pct": 64.0,
+            "wind_speed_ms": 2.6,
+            "wind_dir_deg": 302.0,
+            "blh_m": 285.0,
+            "season": "winter_dry",
+            "hour_of_day": 6,
+            "signature_tags": ["isolated_industrial_corridor"],
+            "approximate_cause_title": "Approximate Cause: Wazirpur Pickling & Boiler Plume",
+            "approximate_cause_summary": "Localized night-shift industrial plume in Wazirpur.",
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "वजीरपुर औद्योगिक क्षेत्र में रात को फैक्ट्री धुएं पर कार्रवाई",
+                    "url": "https://navbharattimes.indiatimes.com/metro/delhi/wazirpur-smoke",
+                    "published_at": "2024-12-13T07:15:00Z",
+                    "language": "hi",
+                    "snippet": "वजीरपुर औद्योगिक क्षेत्र में बॉयलर धुएं की शिकायत के बाद निरीक्षण।",
+                    "spatial_relevance": "Wazirpur Industrial Area",
+                }
+            ],
+            "provenance_tier": "curated",
+            "source_investigation_id": None,
+        }
+    )
+
+    app = create_app(
+        settings=cfg.model_copy(update={"GEMINI_API_KEY": ""}),
+        registry=multi_reg,
+        duckdb_repo=duck,
+        sqlite_repo=sql,
+        auto_seed=False,
+    )
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        r_regions = await client.get("/api/regions")
+        assert r_regions.status_code == 200
+        region_ids = [r["region_id"] for r in r_regions.json()["regions"]]
+        assert "karnataka" in region_ids
+        assert "delhi" in region_ids
+
+        r_stations = await client.get("/api/stations", params={"region_id": "delhi"})
+        assert r_stations.status_code == 200
+        st_body = r_stations.json()
+        assert st_body["region_id"] == "delhi"
+        assert len(st_body["stations"]) == 20
+
+        # Auto-resolves dl_wazirpur even if region_id query param is omitted
+        r_insp = await client.get(
+            "/api/stations/dl_wazirpur/inspector",
+            params={"mode": "past_date", "as_of_ts": "2025-11-15T01:00:00Z"},
+        )
+        assert r_insp.status_code == 200
+        insp_body = r_insp.json()
+        assert insp_body["station_id"] == "dl_wazirpur"
+        assert insp_body["city"] == "Delhi"
+        assert insp_body["pm25"] == 292.0
+        assert len(insp_body["precedents"]) == 1
+        assert insp_body["precedents"][0]["citations"][0]["language"] == "hi"
+
+
+
 
 

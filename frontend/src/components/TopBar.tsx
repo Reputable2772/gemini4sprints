@@ -6,6 +6,8 @@ export interface TopBarProps {
   operatingMode: OperatingMode;
   onSelectLiveMode: () => void;
   onSelectHistoryMode: () => void;
+  activeRegionId?: string;
+  onSelectRegion?: (regionId: string) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
   onNavigateHome?: () => void;
@@ -28,6 +30,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   operatingMode,
   onSelectLiveMode,
   onSelectHistoryMode,
+  activeRegionId = 'karnataka',
+  onSelectRegion,
   theme,
   onToggleTheme,
   onNavigateHome,
@@ -35,8 +39,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isLive = operatingMode === 'live';
 
   return (
-    <header className="no-print sticky top-0 z-30 border-b border-outline-variant bg-surface-container-lowest px-gutter-xl py-gutter-md">
-      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-gutter-md">
+    <header className="no-print sticky top-0 z-30 border-b border-outline-variant bg-surface-container-lowest px-gutter-xl py-gutter-sm">
+      <div
+        className={`mx-auto flex flex-wrap items-center justify-between gap-gutter-md ${
+          activeView === 'map' ? 'w-full' : 'max-w-[1440px]'
+        }`}
+      >
         <div className="flex items-center gap-gutter-md">
           <button
             type="button"
@@ -62,7 +70,38 @@ export const TopBar: React.FC<TopBarProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-gutter-sm">
+        <div className="flex flex-wrap items-center gap-gutter-sm">
+          {onSelectRegion && (
+            <div
+              role="group"
+              aria-label="Region network"
+              className="inline-flex items-center gap-gutter-xs rounded-sm border border-outline-variant bg-surface-container p-gutter-xs"
+            >
+              {[
+                { id: 'karnataka', label: 'Karnataka' },
+                { id: 'delhi', label: 'Delhi NCR' },
+              ].map((reg) => {
+                const isSelected = activeRegionId === reg.id;
+                return (
+                  <button
+                    key={reg.id}
+                    type="button"
+                    data-testid={`region-switch-${reg.id}`}
+                    aria-pressed={isSelected}
+                    onClick={() => onSelectRegion(reg.id)}
+                    className={`inline-flex items-center gap-1 rounded-sm px-gutter-sm py-gutter-xs font-label text-label-lg transition-colors duration-state-change ${
+                      isSelected
+                        ? 'bg-surface-container-lowest text-primary shadow-sm'
+                        : 'text-on-surface-variant hover:text-on-surface'
+                    }`}
+                  >
+                    <span>{reg.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div
             role="tablist"
             aria-label="Time mode"

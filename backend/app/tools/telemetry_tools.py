@@ -328,38 +328,62 @@ def inspect_measurement_integrity(
     )
 
     compact_ts = anchor_iso.replace("-", "").replace(":", "")
+    if hard_sensor_fault:
+        snippet_text = (
+            f"Sensor fault ({effective_status}; {flatline_hours}h flatline). "
+            f"PM2.5 {pm25_anchor} µg/m³ vs PM10 {pm10_anchor} µg/m³."
+        )
+    else:
+        snippet_parts: list[str] = []
+        if pm25_anchor is not None:
+            snippet_parts.append(f"PM2.5 {float(pm25_anchor):g} µg/m³")
+        if pm10_anchor is not None:
+            snippet_parts.append(f"PM10 {float(pm10_anchor):g} µg/m³")
+        if pm25_pm10_ratio is not None and not pm25_gt_pm10:
+            snippet_parts.append(f"{round(pm25_pm10_ratio * 100)}% fine particles")
+        if rh_pct is not None:
+            snippet_parts.append(f"humidity {float(rh_pct):g}%")
+        if blh_m is not None:
+            snippet_parts.append(f"mixing height {float(blh_m):g} m")
+        if combustion_gas_surge:
+            snippet_parts.append("elevated NO₂/SO₂/CO")
+        snippet_text = f"{', '.join(snippet_parts)}." if snippet_parts else f"Readings verified at {station_name}."
+
     citation = {
         "citation_id": citation_id,
         "source_type": "telemetry",
-        "title": f"CAAQMS Telemetry & Sanity Check — {station_name} ({city})",
+        "title": f"{station_name} Sensor",
         "url": f"#telemetry-{station_id}-{compact_ts}",
         "published_at": anchor_iso,
         "language": "en",
-        "snippet": (
-            f"PM2.5={pm25_anchor} ug/m3, PM10={pm10_anchor} ug/m3, "
-            f"ratio={pm25_pm10_ratio}, sensor_status={effective_status}, "
-            f"flatline_hours={flatline_hours}, RH={rh_pct}%, BLH={blh_m}m, z={diurnal_z_score}."
-        ),
-        "spatial_relevance": f"On-site telemetry at {station_name} ({city})",
+        "snippet": snippet_text,
+        "spatial_relevance": f"On-site monitor · {city}",
     }
 
     if hard_sensor_fault:
         summary = (
-            f"Measurement fault detected at {station_name}: status={effective_status}, "
-            f"flatline={flatline_hours}h, PM2.5={pm25_anchor} vs PM10={pm10_anchor} "
-            f"(flags: {', '.join(flags)})."
+            f"Sensor fault detected at {station_name} ({effective_status}, "
+            f"{flatline_hours}h flatline; PM2.5 {pm25_anchor} µg/m³ vs PM10 {pm10_anchor} µg/m³)."
         )
     elif hygroscopic_mist_flag and not combustion_gas_surge:
         summary = (
-            f"Valid channel physics at {station_name}, but extreme humidity (RH={rh_pct}%) "
-            f"with BLH={blh_m}m and no combustion gas surge indicates potential hygroscopic mist/inversion artifact."
+            f"Sensor verified at {station_name}, with high humidity ({rh_pct}%) "
+            f"and shallow mixing height ({blh_m} m) pointing to mist or trapped air."
         )
     else:
-        summary = (
-            f"Sensor integrity verified at {station_name} (PM2.5={pm25_anchor} ug/m3, "
-            f"PM2.5/PM10={pm25_pm10_ratio} [{aerosol_regime}], z={diurnal_z_score}, "
-            f"gas_surge={combustion_gas_surge}, RH={rh_pct}%)."
+        detail_parts: list[str] = []
+        if pm25_pm10_ratio is not None:
+            if aerosol_regime == "coarse_dust":
+                detail_parts.append(f"{round(pm25_pm10_ratio * 100)}% fine share, coarse dust")
+            else:
+                detail_parts.append(f"{round(pm25_pm10_ratio * 100)}% fine particles")
+        detail_parts.append(
+            "elevated combustion gases" if combustion_gas_surge else "normal background gases"
         )
+        if rh_pct is not None:
+            detail_parts.append(f"humidity {float(rh_pct):g}%")
+        pm_disp = f"{float(pm25_anchor):g} µg/m³" if pm25_anchor is not None else "recorded"
+        summary = f"Sensor verified at {station_name}: PM2.5 at {pm_disp} ({', '.join(detail_parts)})."
 
     return {
         "station_id": station_id,

@@ -83,8 +83,9 @@ async def _run_subagent_a_web_news(
     dropped = int(res.get("temporal_dropped_count", 0))
 
     summary_text = (
-        f"Searched EN+KN news/blogs across CSE, Google News RSS & GDELT: "
-        f"{len(citations)} temporally verified items ({dropped} out-of-window dropped)."
+        f"Found {len(citations)} matching local {'report' if len(citations) == 1 else 'reports'}."
+        if citations
+        else "No matching local reports."
     )
     if citations and v1_client is not None:
         cit_lines = "\n".join(
@@ -110,7 +111,7 @@ async def _run_subagent_a_web_news(
     return {
         "phase": "corroboration_web",
         "tool_name": "web_news_search",
-        "title": "EN + KN News Websites & Environmental Blogs",
+        "title": "Local News",
         "citations": citations,
         "temporal_dropped_count": dropped,
         "warnings": warnings,
@@ -130,15 +131,27 @@ async def _run_subagent_b_notices_and_live_rss(
     subagent_model: str,
 ) -> dict[str, Any]:
     """Subagent B: KSPCB/BBMP civic notices + live-only RSS & live-only grounded Google Search."""
-    en_notice_queries = [
-        f'"{station.name}" OR "{station.city}" KSPCB OR BBMP notice pollution smoke waste',
-        *(focus_queries_en[:1]),
-    ]
-    kn_aliases = station.local_search_aliases.get("kn") or [station.city]
-    kn_notice_queries = [
-        f"{kn_aliases[0]} ಮಾಲಿನ್ಯ ನಿಯಂತ್ರಣ ಮಂಡಳಿ OR ಬಿಬಿಎಂಪಿ ಪ್ರಕಟಣೆ ಹೊಗೆ",
-        *(focus_queries_kn[:1]),
-    ]
+    has_hindi = bool(station.local_search_aliases.get("hi"))
+    if has_hindi:
+        en_notice_queries = [
+            f'"{station.name}" OR "{station.city}" DPCC OR CAQM OR MCD notice pollution smoke dust GRAP',
+            *(focus_queries_en[:1]),
+        ]
+        hi_aliases = station.local_search_aliases.get("hi") or [station.city]
+        kn_notice_queries = [
+            f"{hi_aliases[0]} डीपीसीसी OR प्रदूषण नियंत्रण OR ग्रेप नोटिस धुआं",
+            *(focus_queries_kn[:1]),
+        ]
+    else:
+        en_notice_queries = [
+            f'"{station.name}" OR "{station.city}" KSPCB OR BBMP notice pollution smoke waste',
+            *(focus_queries_en[:1]),
+        ]
+        kn_aliases = station.local_search_aliases.get("kn") or [station.city]
+        kn_notice_queries = [
+            f"{kn_aliases[0]} ಮಾಲಿನ್ಯ ನಿಯಂತ್ರಣ ಮಂಡಳಿ OR ಬಿಬಿಎಂಪಿ ಪ್ರಕಟಣೆ ಹೊಗೆ",
+            *(focus_queries_kn[:1]),
+        ]
 
     # Only pass regional_rss_feeds when live RSS is permitted by TemporalFence
     allowed_rss = regional_rss_feeds if fence.allow_live_publisher_rss else []
@@ -181,7 +194,7 @@ async def _run_subagent_b_notices_and_live_rss(
                 {
                     "citation_id": "CWB_LIVE",
                     "source_type": "grounded_search",
-                    "title": f"Live Grounded Search Summary — {station.name} ({station.city})",
+                    "title": f"Live Civic Alert — {station.name}",
                     "url": "#live-grounded-search",
                     "published_at": format_utc_iso(min(now_utc(), fence.window_end_ts)),
                     "language": "en",
@@ -190,15 +203,15 @@ async def _run_subagent_b_notices_and_live_rss(
                 }
             )
 
-    mode_note = "live RSS + grounded search enabled" if fence.allow_live_publisher_rss else "archive-only fence (live RSS & server search disabled)"
     summary_text = (
-        f"Checked regulatory notices & regional feeds ({mode_note}): "
-        f"{len(citations)} verified items ({dropped} out-of-window dropped)."
+        f"Found {len(citations)} matching civic {'notice' if len(citations) == 1 else 'notices'}."
+        if citations
+        else "No active civic notices."
     )
     return {
         "phase": "corroboration_notice_rss",
         "tool_name": "civic_notices_and_rss",
-        "title": "KSPCB / Municipal Notices & Regional Feeds",
+        "title": "Civic Notices",
         "citations": citations,
         "temporal_dropped_count": dropped,
         "warnings": warnings,
@@ -233,25 +246,22 @@ async def _run_subagent_c_youtube(
     citations = list(res.get("citations") or [])
     warnings = list(res.get("warnings") or [])
     dropped = int(res.get("temporal_dropped_count", 0))
-    dur_dropped = int(res.get("duration_dropped_count", 0))
     analyzed_video = res.get("analyzed_video")
 
     if analyzed_video:
+        clip_note = (analyzed_video.get("multimodal_analysis") or citations[0]["snippet"])[:240]
+        summary_text = f"{analyzed_video['title']}: {clip_note}"
+    elif citations:
         summary_text = (
-            f"Verified broadcast clip `{analyzed_video['title']}` ({analyzed_video['duration_sec']}s, "
-            f"{analyzed_video['published_at']}): "
-            f"{(analyzed_video.get('multimodal_analysis') or citations[0]['snippet'])[:240]}"
+            f"Found {len(citations)} matching local video {'clip' if len(citations) == 1 else 'clips'}."
         )
     else:
-        summary_text = (
-            f"Quota-safe YouTube EN+KN check completed: 0 short public clips matched temporal window "
-            f"({dropped} temporal drops, {dur_dropped} duration/live drops)."
-        )
+        summary_text = "No matching local video clips."
 
     return {
         "phase": "corroboration_youtube",
         "tool_name": "youtube_discovery_and_video",
-        "title": "Quota-Safe YouTube Broadcast & Multimodal Video Check",
+        "title": "Local Video",
         "citations": citations,
         "analyzed_video": analyzed_video,
         "temporal_dropped_count": dropped,
@@ -356,15 +366,26 @@ async def run_parallel_corroboration_subagents(
             next_cit_num += 1
             chan_kept_count += 1
 
-        step_status = "warning" if (chan_warnings and chan_kept_count == 0) else "completed"
+        empty_by_phase = {
+            "corroboration_web": "No matching local reports.",
+            "corroboration_notice_rss": "No active civic notices.",
+            "corroboration_youtube": "No matching local video clips.",
+        }
+        step_summary = (
+            empty_by_phase.get(chan["phase"], chan["summary"])
+            if chan_kept_count == 0
+            else chan["summary"]
+        )
+        step_status = "warning" if (len(chan_warnings) >= 3 and chan_kept_count == 0) else "completed"
+        local_lang_scope = "hi" if station.local_search_aliases.get("hi") else "kn"
         step_payload = ResearchStepPayload(
             step_id=f"step_{starting_step_index + offset}",
             phase=chan["phase"],
             tool_name=chan["tool_name"],
             status=step_status,
             title=chan["title"],
-            summary=chan["summary"],
-            language_scope=["en", "kn"],
+            summary=step_summary,
+            language_scope=["en", local_lang_scope],
             citations_found=chan_kept_count,
             temporal_dropped_count=chan_dropped,
             metrics={"warnings_count": len(chan_warnings)},

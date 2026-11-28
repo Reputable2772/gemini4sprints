@@ -112,6 +112,37 @@ def _angular_diff_deg(a: float, b: float) -> float:
     return 360.0 - diff if diff > 180.0 else diff
 
 
+import re as _re
+
+
+def _clean_precedent_summary_text(raw: str) -> str:
+    """Strip markdown headings, bullet prefixes, bold/code syntax, and citation tags for clean UI display."""
+    if not raw:
+        return ""
+    lines: list[str] = []
+    for line in str(raw).splitlines():
+        trimmed = line.strip()
+        if not trimmed or _re.match(r"^#{1,6}\s+", trimmed):
+            continue
+        trimmed = _re.sub(r"^[-*•+]\s+", "", trimmed)
+        trimmed = _re.sub(r"^\*\*[^*]{2,45}:\*\*\s*", "", trimmed)
+        if trimmed:
+            lines.append(trimmed)
+    joined = " ".join(lines) if lines else str(raw).strip()
+    joined = _re.sub(r"#{1,6}\s*Forensic Summary\s*", "", joined, flags=_re.IGNORECASE)
+    joined = _re.sub(r"-\s*\*\*[^*]{2,55}:\*\*\s*", "", joined)
+    joined = _re.sub(r"\[\[(C\d+)\]\]\(#citation-C\d+\)", "", joined)
+    joined = _re.sub(r"\s*\[C\d+(?:,\s*C\d+)*\]", "", joined)
+    joined = _re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", joined)
+    joined = _re.sub(r"\*\*([^*]+)\*\*", r"\1", joined)
+    joined = _re.sub(r"__([^_]+)__", r"\1", joined)
+    joined = _re.sub(r"`([^`]+)`", r"\1", joined)
+    joined = _re.sub(r"\bug/m3\b", "µg/m³", joined, flags=_re.IGNORECASE)
+    joined = _re.sub(r"\s{2,}", " ", joined).strip()
+    return joined
+
+
+
 def _filter_citations_by_cutoff(
     citations: list[dict[str, Any]],
     cutoff: datetime,
@@ -274,6 +305,55 @@ class SQLiteRepo:
                 row = conn.execute(
                     "SELECT * FROM investigations WHERE investigation_id = ?",
                     (investigation_id,),
+                ).fetchone()
+                if row is None:
+                    return None
+                return self._row_to_investigation_dict(row)
+            finally:
+                self._close_if_file(conn)
+
+    def find_cached_investigation(
+        self,
+        *,
+        region_id: str,
+        station_id: str,
+        pollutant: str,
+        operating_mode: str,
+        anchor_ts: str | datetime,
+        window_start_ts: str | datetime,
+        window_end_ts: str | datetime,
+    ) -> dict[str, Any] | None:
+        """Return the most recent completed investigation matching the exact query parameters."""
+        anchor_iso = format_utc_ts(anchor_ts)
+        win_start_iso = format_utc_ts(window_start_ts)
+        win_end_iso = anchor_iso if operating_mode == "strict_replay" else format_utc_ts(window_end_ts)
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT * FROM investigations
+                    WHERE region_id = ?
+                      AND station_id = ?
+                      AND pollutant = ?
+                      AND operating_mode = ?
+                      AND anchor_ts = ?
+                      AND window_start_ts = ?
+                      AND window_end_ts = ?
+                      AND status = 'completed'
+                      AND dossier_json IS NOT NULL
+                    ORDER BY completed_at DESC, created_at DESC
+                    LIMIT 1
+                    """,
+                    (
+                        region_id,
+                        station_id,
+                        pollutant,
+                        operating_mode,
+                        anchor_iso,
+                        win_start_iso,
+                        win_end_iso,
+                    ),
                 ).fetchone()
                 if row is None:
                     return None
@@ -983,6 +1063,27 @@ class SQLiteRepo:
         pivots_raw = json.loads(row["pivots_json"] or "[]")
         traces_raw = json.loads(row["trace_events_json"] or "[]")
         dossier_raw = json.loads(row["dossier_json"]) if row["dossier_json"] else None
+        if isinstance(dossier_raw, dict):
+            for prec in dossier_raw.get("matched_precedents") or []:
+                if isinstance(prec, dict) and isinstance(prec.get("approximate_cause_summary"), str):
+                    prec["approximate_cause_summary"] = _clean_precedent_summary_text(
+                        prec["approximate_cause_summary"]
+                    )
+            for cit in dossier_raw.get("citations") or []:
+                if isinstance(cit, dict) and isinstance(cit.get("snippet"), str):
+                    cit["snippet"] = _clean_precedent_summary_text(cit["snippet"])
+        for ev in traces_raw:
+            if isinstance(ev, dict) and ev.get("event_type") == "dossier_ready":
+                ev_dos = (ev.get("payload") or {}).get("dossier")
+                if isinstance(ev_dos, dict):
+                    for prec in ev_dos.get("matched_precedents") or []:
+                        if isinstance(prec, dict) and isinstance(prec.get("approximate_cause_summary"), str):
+                            prec["approximate_cause_summary"] = _clean_precedent_summary_text(
+                                prec["approximate_cause_summary"]
+                            )
+                    for cit in ev_dos.get("citations") or []:
+                        if isinstance(cit, dict) and isinstance(cit.get("snippet"), str):
+                            cit["snippet"] = _clean_precedent_summary_text(cit["snippet"])
         raw_handoff_note = row_map.get("handoff_note")
         raw_handoff_ts = row_map.get("handoff_dispatched_at")
         return {
@@ -1054,7 +1155,9 @@ class SQLiteRepo:
             "hour_of_day": int(row["hour_of_day"]),
             "signature_tags": [str(x) for x in json.loads(row["signature_tags_json"] or "[]")],
             "approximate_cause_title": str(row["approximate_cause_title"]),
-            "approximate_cause_summary": str(row["approximate_cause_summary"]),
+            "approximate_cause_summary": _clean_precedent_summary_text(
+                str(row["approximate_cause_summary"])
+            ),
             "dominant_hypothesis": str(row["dominant_hypothesis"]),
             "citations": validated_citations,
             "provenance_tier": str(row["provenance_tier"]),

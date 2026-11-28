@@ -141,7 +141,7 @@ export interface CitationItem {
   title: string;
   url: string;
   published_at: string;
-  language: 'en' | 'kn' | 'other';
+  language: 'en' | 'kn' | 'hi' | 'other';
   snippet: string;
   spatial_relevance?: string | null;
 }

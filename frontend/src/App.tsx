@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createInvestigation,
   fetchAnomalies,
@@ -81,6 +81,7 @@ export function App() {
   const [publicConfig, setPublicConfig] = useState<PublicConfigResponse | null>(null);
   const [publicConfigSettled, setPublicConfigSettled] = useState<boolean>(false);
 
+  const [activeRegionId, setActiveRegionId] = useState<string>('karnataka');
   const [stations, setStations] = useState<StationListItem[]>([]);
   const [regionDisplayName, setRegionDisplayName] = useState<string>('Karnataka');
   const [defaultCenter, setDefaultCenter] = useState<MapDefaultCenter>({
@@ -111,6 +112,9 @@ export function App() {
   const [persistedHandoffAt, setPersistedHandoffAt] = useState<string | null>(null);
   const [uiBannerError, setUiBannerError] = useState<string | null>(null);
 
+  const inspectorCacheRef = useRef<Map<string, StationInspectorResponse>>(new Map());
+  const ribbonCacheRef = useRef<Map<string, StationDayRibbonResponse>>(new Map());
+
   const stream = useInvestigationStream(activeInvestigationId, {
     streamUrl: activeStreamUrl,
   });
@@ -139,12 +143,12 @@ export function App() {
     const [publicConfigRes, stationsRes, anomaliesRes] = await Promise.allSettled([
       fetchPublicConfig(),
       fetchStations({
-        region_id: 'karnataka',
+        region_id: activeRegionId,
         mode: operatingMode,
         as_of_ts: asOfQueryParam,
       }),
       fetchAnomalies({
-        region_id: 'karnataka',
+        region_id: activeRegionId,
         mode: operatingMode,
         as_of_ts: asOfQueryParam,
         limit: 50,
@@ -187,7 +191,7 @@ export function App() {
     }
 
     setIsLoadingNetwork(false);
-  }, [operatingMode, asOfQueryParam]);
+  }, [activeRegionId, operatingMode, asOfQueryParam]);
 
   useEffect(() => {
     void refreshNetworkData();
@@ -200,6 +204,11 @@ export function App() {
     if (!invParam) return;
     fetchInvestigationDetail(invParam)
       .then((detail) => {
+        if (detail.region_id) {
+          setActiveRegionId(detail.region_id);
+        } else if (detail.station_id?.startsWith('dl_')) {
+          setActiveRegionId('delhi');
+        }
         setSelectedStationId(detail.station_id);
         setOperatingMode(detail.operating_mode);
         setAnchorTs(detail.anchor_ts);
@@ -223,15 +232,26 @@ export function App() {
       return undefined;
     }
 
+    const cacheKey = `${selectedStationId}|${operatingMode}|${asOfQueryParam ?? ''}`;
+    const cachedInspector = inspectorCacheRef.current.get(cacheKey);
+    if (cachedInspector) {
+      setInspector(cachedInspector);
+      setInspectorError(null);
+      setIsLoadingInspector(false);
+      return undefined;
+    }
+
     let cancelled = false;
     setIsLoadingInspector(true);
     setInspectorError(null);
 
     fetchStationInspector(selectedStationId, {
+      region_id: activeRegionId,
       mode: operatingMode,
       as_of_ts: asOfQueryParam,
     })
       .then((res) => {
+        inspectorCacheRef.current.set(cacheKey, res);
         if (!cancelled) {
           setInspector(res);
           setInspectorError(null);
@@ -256,7 +276,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedStationId, operatingMode, asOfQueryParam]);
+  }, [selectedStationId, activeRegionId, operatingMode, asOfQueryParam]);
 
   // Load 24-hour IST History Day Ribbon whenever History mode is active
   const ribbonStationId =
@@ -274,13 +294,24 @@ export function App() {
       return undefined;
     }
 
+    const ribbonCacheKey = `${ribbonStationId}|${selectedIstDate || ''}|${operatingMode}|${
+      operatingMode === 'strict_replay' ? anchorTs || '' : ''
+    }`;
+    const cachedRibbon = ribbonCacheRef.current.get(ribbonCacheKey);
+    if (cachedRibbon) {
+      setDayRibbon(cachedRibbon);
+      return undefined;
+    }
+
     let cancelled = false;
     fetchStationDayRibbon(ribbonStationId, {
+      region_id: activeRegionId,
       date: selectedIstDate || null,
       mode: operatingMode,
       as_of_ts: operatingMode === 'strict_replay' ? anchorTs || null : null,
     })
       .then((res) => {
+        ribbonCacheRef.current.set(ribbonCacheKey, res);
         if (cancelled) return;
         setDayRibbon(res);
         // If anchorTs was empty on first entry into History, snap to a spike or latest hour on that date
@@ -303,7 +334,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [operatingMode, ribbonStationId, selectedIstDate, anchorTs]);
+  }, [operatingMode, activeRegionId, ribbonStationId, selectedIstDate, anchorTs]);
 
   // Hydrate persisted handoff note & backup timeseries once an investigation completes
   useEffect(() => {
@@ -334,6 +365,7 @@ export function App() {
         ? new Date(endMs - 24 * 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z')
         : null;
       fetchStationTimeseries(targetSt, {
+        region_id: activeRegionId,
         start_ts: startIso,
         end_ts: targetAnchor,
         mode: operatingMode,
@@ -380,6 +412,19 @@ export function App() {
     setOperatingMode('live');
     setUiBannerError(null);
   }, []);
+
+  const handleSelectRegion = useCallback(
+    (nextRegionId: string) => {
+      if (nextRegionId === activeRegionId) return;
+      setActiveRegionId(nextRegionId);
+      setSelectedStationId(null);
+      setSelectedAnomalyId(null);
+      setInspector(null);
+      setUiBannerError(null);
+      setActiveView('map');
+    },
+    [activeRegionId],
+  );
 
   const handleSelectHistoryMode = useCallback(() => {
     if (operatingMode !== 'live') return;
@@ -433,6 +478,11 @@ export function App() {
   }, []);
 
   const handleInspectPrecedentDate = useCallback((stationId: string, episodeTs: string) => {
+    if (stationId.startsWith('dl_')) {
+      setActiveRegionId('delhi');
+    } else if (stationId.startsWith('ka_')) {
+      setActiveRegionId('karnataka');
+    }
     setOperatingMode('past_date');
     setLastHistorySubMode('past_date');
     setSelectedStationId(stationId);
@@ -472,8 +522,13 @@ export function App() {
         windowOverride.hoursBefore === DEFAULT_PAST_DATE_WINDOW.hoursBefore &&
         windowOverride.hoursAfter === DEFAULT_PAST_DATE_WINDOW.hoursAfter;
 
+      const effectiveRegionId = targetStationId.startsWith('dl_')
+        ? 'delhi'
+        : targetStationId.startsWith('ka_')
+          ? 'karnataka'
+          : activeRegionId;
       const created = await createInvestigation({
-        region_id: 'karnataka',
+        region_id: effectiveRegionId,
         station_id: targetStationId,
         anomaly_id: selectedAnomalyId,
         pollutant: 'pm25',
@@ -492,8 +547,17 @@ export function App() {
       });
 
       setAnchorTs(created.anchor_ts);
-      setActiveStreamUrl(created.stream_url);
       setActiveInvestigationId(created.investigation_id);
+      if (created.status === 'completed') {
+        setActiveStreamUrl(null);
+        const detail = await fetchInvestigationDetail(created.investigation_id);
+        setPersistedHandoffNote(detail.handoff_note ?? null);
+        setPersistedHandoffAt(detail.handoff_dispatched_at ?? null);
+        stream.hydrateFromDetail(detail);
+      } else {
+        inspectorCacheRef.current.clear();
+        setActiveStreamUrl(created.stream_url);
+      }
       setActiveView('investigation');
     } catch (err) {
       setUiBannerError(
@@ -515,6 +579,7 @@ export function App() {
     anchorTs,
     windowOverride,
     selectedAnomalyId,
+    activeRegionId,
   ]);
 
   const handlePinToCasebook = useCallback(async () => {
@@ -525,6 +590,7 @@ export function App() {
       const res = await pinInvestigation(activeInvestigationId, {
         curator_note: 'Pinned to Curated Casebook from VayuDrishti Final Brief',
       });
+      inspectorCacheRef.current.clear();
       stream.markPinned(res.precedent_id, res.provenance_tier);
     } catch (err) {
       setUiBannerError(
@@ -560,13 +626,17 @@ export function App() {
     <div
       className={`${
         theme === 'dark' ? 'dark' : ''
-      } flex min-h-screen flex-col bg-surface text-on-surface font-body antialiased`}
+      } flex min-h-screen flex-col bg-surface text-on-surface font-body antialiased ${
+        activeView === 'map' ? 'lg:h-dvh lg:overflow-hidden' : ''
+      }`}
     >
       <TopBar
         activeView={activeView}
         operatingMode={operatingMode}
         onSelectLiveMode={handleSelectLiveMode}
         onSelectHistoryMode={handleSelectHistoryMode}
+        activeRegionId={activeRegionId}
+        onSelectRegion={handleSelectRegion}
         theme={theme}
         onToggleTheme={() => setTheme((curr) => (curr === 'dark' ? 'light' : 'dark'))}
         onNavigateHome={() => setActiveView('map')}
@@ -611,6 +681,8 @@ export function App() {
       {activeView === 'map' && (
         <SituationalMapView
           stations={stations}
+          activeRegionId={activeRegionId}
+          onSelectRegion={handleSelectRegion}
           regionDisplayName={regionDisplayName}
           defaultCenter={defaultCenter}
           googleMapsApiKey={googleMapsApiKey}

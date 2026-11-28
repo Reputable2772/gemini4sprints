@@ -529,6 +529,23 @@ def create_app(
             google_maps_api_key=cfg.effective_google_maps_api_key,
         )
 
+    @app.get("/api/regions")
+    async def list_regions() -> dict[str, Any]:
+        items: list[dict[str, Any]] = []
+        for rid in reg.list_regions():
+            rcfg = reg.get_region(rid)
+            items.append(
+                {
+                    "region_id": rcfg.region_id,
+                    "display_name": rcfg.display_name,
+                    "default_center": rcfg.default_center.model_dump(mode="json"),
+                    "languages": rcfg.languages,
+                    "language_names": rcfg.language_names,
+                    "station_count": len(rcfg.stations),
+                }
+            )
+        return {"regions": items}
+
     # ------------------------------------------------------------------
     # 1. GET /api/health
     # ------------------------------------------------------------------
@@ -726,17 +743,14 @@ def create_app(
         as_of_ts: Annotated[str | None, Query()] = None,
         region_id: Annotated[str, Query()] = "karnataka",
     ) -> StationInspectorResponse:
-        try:
-            region = reg.get_region(region_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-        station_map = {s.station_id: s for s in region.stations}
-        station = station_map.get(station_id)
-        if station is None:
+        resolved = reg.resolve_station_region(station_id, preferred_region_id=region_id)
+        if resolved is None:
             raise HTTPException(
                 status_code=404, detail=f"Unknown station_id '{station_id}'"
             )
+        region, station = resolved
+        region_id = region.region_id
+        station_map = {s.station_id: s for s in region.stations}
 
         effective_dt = (
             parse_utc_ts(as_of_ts)
@@ -852,17 +866,14 @@ def create_app(
         as_of_ts: Annotated[str | None, Query()] = None,
         region_id: Annotated[str, Query()] = "karnataka",
     ) -> StationDayRibbonResponse:
-        try:
-            region = reg.get_region(region_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-        station_map = {s.station_id: s for s in region.stations}
-        station = station_map.get(station_id)
-        if station is None:
+        resolved = reg.resolve_station_region(station_id, preferred_region_id=region_id)
+        if resolved is None:
             raise HTTPException(
                 status_code=404, detail=f"Unknown station_id '{station_id}'"
             )
+        region, _station = resolved
+        region_id = region.region_id
+        station_map = {s.station_id: s for s in region.stations}
 
         cutoff_dt = (
             parse_utc_ts(as_of_ts)
@@ -1141,14 +1152,16 @@ def create_app(
     async def create_investigation(
         body: CreateInvestigationRequest,
     ) -> CreateInvestigationResponse:
-        try:
-            station = reg.get_station(body.station_id, region_id=body.region_id)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        if station is None:
+        resolved = reg.resolve_station_region(
+            body.station_id, preferred_region_id=body.region_id
+        )
+        if resolved is None:
             raise HTTPException(
                 status_code=404, detail=f"Unknown station_id '{body.station_id}'"
             )
+        region, _station = resolved
+        if body.region_id != region.region_id:
+            body = body.model_copy(update={"region_id": region.region_id})
 
         # Resolve anchor_ts
         if body.anchor_ts is not None:
@@ -1197,6 +1210,32 @@ def create_app(
         anchor_iso = format_utc_ts(anchor_dt)
         win_start_iso = format_utc_ts(win_start_dt)
         win_end_iso = format_utc_ts(win_end_dt)
+
+        # Return cached completed investigation immediately when matching parameters already succeeded
+        cached_inv = sql.find_cached_investigation(
+            region_id=body.region_id,
+            station_id=body.station_id,
+            pollutant=body.pollutant,
+            operating_mode=body.operating_mode,
+            anchor_ts=anchor_iso,
+            window_start_ts=win_start_iso,
+            window_end_ts=win_end_iso,
+        )
+        if cached_inv is not None and any(
+            ev.get("event_type") == "dossier_ready"
+            for ev in (cached_inv.get("trace_events") or [])
+        ):
+            cached_id = str(cached_inv["investigation_id"])
+            return CreateInvestigationResponse(
+                investigation_id=cached_id,
+                status="completed",
+                operating_mode=body.operating_mode,
+                station_id=body.station_id,
+                anchor_ts=anchor_iso,
+                window_start_ts=win_start_iso,
+                window_end_ts=win_end_iso,
+                stream_url=f"/api/investigations/{cached_id}/stream",
+            )
 
         created = sql.create_investigation(
             station_id=body.station_id,

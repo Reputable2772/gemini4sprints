@@ -228,52 +228,79 @@ def analyze_spatial_neighbors_and_wind(
 
     wind_cardinal = _compass_cardinal(wind_dir_deg)
     compact_ts = anchor_iso.replace("-", "").replace(":", "")
+    if wind_speed_ms is not None and wind_dir_deg is not None and float(wind_speed_ms) >= 1.0:
+        wind_clause = f"Wind {float(wind_speed_ms):g} m/s from {wind_cardinal}"
+    elif wind_speed_ms is not None:
+        wind_clause = f"Calm wind ({float(wind_speed_ms):g} m/s)"
+    else:
+        wind_clause = "Wind unavailable"
+
+    met_clauses = [wind_clause]
+    if rh_pct is not None:
+        met_clauses.append(f"humidity {float(rh_pct):g}%")
+    if blh_m is not None:
+        met_clauses.append(f"mixing height {float(blh_m):g} m")
+
+    if is_sparse_district:
+        network_clause = (
+            f"Nearest active monitor is {nearest_active_km} km away (sparse regional coverage)."
+            if nearest_active_km is not None
+            else "No active nearby monitors in region."
+        )
+    elif len(spiking_within_radius) == 0 and len(urban_clean) > 0:
+        network_clause = (
+            f"{len(urban_clean)} nearby urban {'monitor' if len(urban_clean) == 1 else 'monitors'} "
+            f"normal (nearest {nearest_active_km} km)."
+        )
+    elif len(spiking_within_radius) > 0:
+        network_clause = (
+            f"{len(spiking_within_radius)} nearby {'monitor' if len(spiking_within_radius) == 1 else 'monitors'} "
+            f"also elevated (nearest {nearest_active_km} km)."
+        )
+    else:
+        network_clause = (
+            f"{len(within_radius_items)} nearby {'monitor' if len(within_radius_items) == 1 else 'monitors'} checked."
+        )
+
     citation = {
         "citation_id": citation_id,
         "source_type": "weather",
-        "title": f"Meteorological & Spatial Network Comparison — {target.name} ({target.city})",
+        "title": "Wind & Nearby Monitors",
         "url": f"#spatial-{station_id}-{compact_ts}",
         "published_at": anchor_iso,
         "language": "en",
-        "snippet": (
-            f"Wind {wind_speed_ms} m/s from {wind_dir_deg} deg ({wind_cardinal}), "
-            f"RH={rh_pct}%, BLH={blh_m}m. Nearest active station: {nearest_active_km} km "
-            f"(sparse_district={is_sparse_district}). Spiking neighbors <= {radius_km} km: "
-            f"{len(spiking_within_radius)}, clean urban neighbors <= {urban_radius} km: {len(urban_clean)}."
-        ),
-        "spatial_relevance": f"{radius_km} km radius & {wind_cardinal} upwind sector around {target.name}",
+        "snippet": f"{', '.join(met_clauses)}. {network_clause}",
+        "spatial_relevance": f"{wind_cardinal} sector around {target.name}",
     }
 
     if is_sparse_district:
         summary = (
-            f"Sparse monitoring coverage around {target.name} ({target.city}): nearest active station "
-            f"is {nearest_active_km if nearest_active_km is not None else '>100'} km away (> {sparse_threshold} km). "
-            f"Per BR-03/EX-02, city-scale events cannot be ruled out from distant stations."
+            f"Sparse monitoring coverage around {target.name} ({target.city}): nearest active monitor "
+            f"is {nearest_active_km if nearest_active_km is not None else 'over 100'} km away, "
+            "so city-wide haze cannot be ruled out."
         )
     elif regional_plume_disconfirmed:
         clean_names = ", ".join(
-            f"{n.name} ({n.distance_km} km, PM2.5={n.pm25_at_anchor})"
+            f"{n.name} ({n.distance_km} km, {n.pm25_at_anchor} µg/m³)"
             for n in (upwind_clean or urban_clean)[:3]
         )
         summary = (
-            f"{wind_cardinal} wind ({wind_speed_ms} m/s from {wind_dir_deg} deg). Nearby/upwind stations "
-            f"[{clean_names}] remain clean/normal, disconfirming a city-wide plume and pointing to a "
-            f"localized upwind emission or station-level artifact."
+            f"{wind_cardinal} wind at {wind_speed_ms} m/s. Nearby monitors — {clean_names} — "
+            f"stayed normal, ruling out city-wide haze and isolating the source near {target.name}."
         )
     elif multi_station_corroborated:
         spike_names = ", ".join(
-            f"{n.name} ({n.distance_km} km, PM2.5={n.pm25_at_anchor})"
+            f"{n.name} ({n.distance_km} km, {n.pm25_at_anchor} µg/m³)"
             for n in spiking_within_radius[:3]
         )
         summary = (
-            f"Multi-station plume corroborated across {len(spiking_within_radius)} neighboring stations "
-            f"([{spike_names}]) under {wind_cardinal} wind ({wind_speed_ms} m/s)."
+            f"Multiple nearby monitors — {spike_names} — rose together under "
+            f"{wind_cardinal} wind ({wind_speed_ms} m/s), confirming a broader plume."
         )
     else:
         summary = (
-            f"Wind {wind_speed_ms} m/s from {wind_dir_deg} deg ({wind_cardinal}), BLH={blh_m}m; "
-            f"{len(within_radius_items)} stations within {radius_km} km inspected "
-            f"({len(spiking_within_radius)} spiking, {len(urban_clean)} clean urban)."
+            f"{wind_clause}, mixing height {blh_m} m; {len(within_radius_items)} monitors within "
+            f"{float(radius_km):g} km checked ({len(spiking_within_radius)} elevated, {len(urban_clean)} normal)."
         )
 
     neighbors_dumped = [n.model_dump(mode="json") for n in within_radius_items]

@@ -101,6 +101,7 @@ export function fetchStations(params?: {
 export function fetchStationInspector(
   stationId: string,
   params?: {
+    region_id?: string;
     mode?: OperatingMode;
     as_of_ts?: string | null;
   },
@@ -114,6 +115,7 @@ export function fetchStationInspector(
 export function fetchStationDayRibbon(
   stationId: string,
   params?: {
+    region_id?: string;
     date?: string | null;
     mode?: OperatingMode;
     as_of_ts?: string | null;
@@ -128,6 +130,7 @@ export function fetchStationDayRibbon(
 export function fetchStationTimeseries(
   stationId: string,
   params?: {
+    region_id?: string;
     start_ts?: string | null;
     end_ts?: string | null;
     mode?: OperatingMode;

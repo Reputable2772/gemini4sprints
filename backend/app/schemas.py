@@ -255,7 +255,7 @@ class CitationItem(BaseModel):
     title: str
     url: str
     published_at: str
-    language: Literal["en", "kn", "other"] = "en"
+    language: Literal["en", "kn", "hi", "other"] = "en"
     snippet: str
     spatial_relevance: str | None = None
 

@@ -67,29 +67,458 @@ function inferSeverityFromPm25(pm25: number | null | undefined): SeverityLevel {
   return 'normal';
 }
 
-function formatSourceTypeLabel(sourceType: CitationItem['source_type']): string {
-  switch (sourceType) {
-    case 'telemetry':
-      return 'Station Telemetry';
-    case 'weather':
-      return 'Meteorology & Wind';
-    case 'precedent':
-      return 'Historical Casebook';
-    case 'youtube_video':
-      return 'YouTube Video';
-    case 'civic_notice':
-      return 'Civic Notice';
-    case 'rss':
-      return 'Regional Bulletin';
-    case 'news':
-      return 'Local News';
-    case 'blog':
-      return 'Local Report';
-    case 'grounded_search':
-    default:
-      return 'Web Report';
-  }
+const INITIAL_VISIBLE_CITATIONS = 5;
+
+export interface HumanizedCitation {
+  title: string;
+  sourceTag: string;
+  isExternal: boolean;
+  isKannada: boolean;
+  isHindi: boolean;
+  isVideo: boolean;
+  note: string;
 }
+
+export function stripMarkdownFormatting(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const cleanedLines = raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !/^#{1,6}\s+/.test(line))
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*•+]\s+/, '')
+        .replace(/^\*\*[^*]{2,55}:\*\*\s*/, ''),
+    )
+    .filter(Boolean);
+
+  return (cleanedLines.length > 0 ? cleanedLines.join(' ') : raw)
+    .replace(/#{1,6}\s*Forensic Summary\s*/gi, '')
+    .replace(/-\s*\*\*[^*]{2,55}:\*\*\s*/g, '')
+    .replace(/\[\[(C\d+)\]\]\(#citation-C\d+\)/g, '')
+    .replace(/\s*\[C\d+(?:,\s*C\d+)*\]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+export function sanitizeCitationNote(
+  snippet: string | null | undefined,
+  spatialRelevance?: string | null,
+): string {
+  let s = stripMarkdownFormatting(snippet);
+  if (s) {
+    s = s
+      .replace(/^\[(curated|agent_inferred)\]\s*/i, (_, tier: string) =>
+        tier.toLowerCase() === 'curated' ? 'Curated episode · ' : 'Past episode · ',
+      )
+      .replace(/:\s*#{1,6}\s*Forensic Summary\s*/gi, ': ')
+      .replace(/\bug\/m3\b/gi, 'µg/m³')
+      .replace(/\bug\/m³\b/gi, 'µg/m³')
+      .replace(/\bmg\/m3\b/gi, 'mg/m³')
+      .replace(/\bsensor_status=\w+,?\s*/gi, '')
+      .replace(/\bflatline_hours=\d+,?\s*/gi, '')
+      .replace(/\bz=-?[\d.]+,?\s*/gi, '')
+      .replace(/\s*\(sparse_district=(?:True|False)\)/gi, '')
+      .replace(/\bsparse_district=(?:True|False),?\s*/gi, '')
+      .replace(/\bfrom\s+[\d.]+\s*deg\s*\(([A-Z]+)\)/gi, 'from $1')
+      .replace(/<=\s*([\d.]+)\s*km/g, 'within $1 km')
+      .replace(/\bratio=0\.(\d{2})\d*/gi, (_, pct: string) => `${Number(pct)}% fine particles`)
+      .replace(/\b(PM2\.5|PM10|NO2|SO2|CO|O3)\s*=\s*([\d.]+)/g, '$1 $2')
+      .replace(/\bRH\s*=\s*([\d.]+)%/gi, 'humidity $1%')
+      .replace(/\bBLH\s*=\s*([\d.]+)\s*m\b/gi, 'mixing height $1 m')
+      .replace(/,\s*\./g, '.')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+  const rel = stripMarkdownFormatting(spatialRelevance);
+  if (
+    rel &&
+    !/^on-site|^target monitor|^historical precedent|^past episode/i.test(rel) &&
+    !s.toLowerCase().includes(rel.toLowerCase())
+  ) {
+    return s ? `${s} · ${rel}` : rel;
+  }
+  return s;
+}
+
+export function humanizeCitation(cit: CitationItem): HumanizedCitation {
+  const isExternal = cit.url.startsWith('http://') || cit.url.startsWith('https://');
+  let title = stripMarkdownFormatting(cit.title);
+
+  if (cit.source_type === 'telemetry') {
+    const legacyMatch = title.match(
+      /CAAQMS Telemetry(?:\s*&\s*Sanity Check)?\s*[—–-]\s*([^(]+?)(?:\s*\([^)]*\))?$/i,
+    );
+    const obsMatch = title.match(/^(?:KSPCB\s+)?(.+?)\s+CAAQMS\b.*$/i);
+    if (legacyMatch?.[1]) {
+      title = `${legacyMatch[1].trim()} Sensor`;
+    } else if (obsMatch?.[1]) {
+      title = `${obsMatch[1].trim()} Sensor`;
+    }
+  } else if (cit.source_type === 'weather') {
+    if (/Meteorological\s*&\s*Spatial Network Comparison|Spatial Network Comparison/i.test(title)) {
+      title = 'Wind & Nearby Monitors';
+    }
+  } else if (cit.source_type === 'precedent') {
+    title = title
+      .replace(/^(?:Approximate Corroborated Cause|Approximate Cause):\s*/i, '')
+      .replace(/^Historical Corroborated Episode\s*/i, '')
+      .replace(/^\(([^)]+)\)\s*\(([^)]+)\)$/, '$1 — $2')
+      .replace(/^\(([^)]+)\)$/, '$1')
+      .trim();
+  } else if (cit.source_type === 'grounded_search') {
+    title = title.replace(/^Live Grounded Search Summary\s*[—–-]\s*/i, 'Live Civic Alert — ');
+  }
+
+  let sourceTag = 'Record';
+  if (isExternal) {
+    try {
+      sourceTag = new URL(cit.url).hostname.replace(/^www\./i, '') || 'Web';
+    } catch {
+      sourceTag = 'Web';
+    }
+  } else if (cit.source_type === 'telemetry') {
+    sourceTag = 'Sensor';
+  } else if (cit.source_type === 'weather') {
+    sourceTag = 'Weather';
+  } else if (cit.source_type === 'precedent') {
+    sourceTag = 'Casebook';
+  } else if (cit.source_type === 'grounded_search') {
+    sourceTag = 'Live search';
+  }
+
+  return {
+    title: title || 'Source',
+    sourceTag,
+    isExternal,
+    isKannada: cit.language === 'kn',
+    isHindi: cit.language === 'hi',
+    isVideo: cit.source_type === 'youtube_video',
+    note: sanitizeCitationNote(cit.snippet, cit.spatial_relevance),
+  };
+}
+
+export interface HumanizedResearchStep {
+  label: string;
+  outcome: string;
+  icon: 'progress_activity' | 'check' | 'horizontal_rule';
+  iconClass: string;
+  outcomeMuted: boolean;
+}
+
+export function humanizeResearchStep(step: ResearchStepPayload): HumanizedResearchStep {
+  const titleLower = (step.title || '').toLowerCase();
+  if (titleLower.includes('skipped') || titleLower.includes('suppressed')) {
+    return {
+      label: 'External search',
+      outcome: 'Skipped',
+      icon: 'horizontal_rule',
+      iconClass: 'text-on-surface-variant/45',
+      outcomeMuted: true,
+    };
+  }
+
+  const isMeasurement =
+    step.phase === 'measurement' || step.tool_name === 'inspect_measurement_integrity';
+  const isSpatial =
+    step.phase === 'spatial' || step.tool_name === 'analyze_spatial_neighbors_and_wind';
+  const isPrecedent =
+    step.phase === 'precedent' || step.tool_name === 'search_precedent_casebook';
+  const isWeb = step.phase === 'corroboration_web' || step.tool_name === 'web_news_search';
+  const isNotice =
+    step.phase === 'corroboration_notice_rss' || step.tool_name === 'civic_notices_and_rss';
+  const isYoutube =
+    step.phase === 'corroboration_youtube' || step.tool_name === 'youtube_discovery_and_video';
+
+  const label = isMeasurement
+    ? 'Station sensor'
+    : isSpatial
+      ? 'Nearby monitors'
+      : isPrecedent
+        ? 'Past episodes'
+        : isWeb
+          ? 'Local news'
+          : isNotice
+            ? 'Civic notices'
+            : isYoutube
+              ? 'Local video'
+              : step.title || 'Check';
+
+  if (step.status === 'started') {
+    return {
+      label,
+      outcome: 'Checking…',
+      icon: 'progress_activity',
+      iconClass: 'animate-spin text-primary',
+      outcomeMuted: true,
+    };
+  }
+
+  if (isMeasurement) {
+    const sensorStatus =
+      typeof step.metrics?.sensor_status === 'string' ? step.metrics.sensor_status : 'ok';
+    return {
+      label,
+      outcome: sensorStatus !== 'ok' ? 'Sensor fault' : 'Verified',
+      icon: 'check',
+      iconClass: 'text-severity-normal',
+      outcomeMuted: false,
+    };
+  }
+
+  if (isSpatial) {
+    const isSparse = Boolean(step.metrics?.is_sparse_district);
+    const summaryLower = (step.summary || '').toLowerCase();
+    const isIsolated =
+      !isSparse &&
+      (summaryLower.includes('isolat') ||
+        summaryLower.includes('disconfirm') ||
+        summaryLower.includes('stayed normal') ||
+        summaryLower.includes('remain clean'));
+    return {
+      label,
+      outcome: isSparse ? 'Sparse area' : isIsolated ? 'Isolated' : 'Checked',
+      icon: 'check',
+      iconClass: 'text-severity-normal',
+      outcomeMuted: false,
+    };
+  }
+
+  const count = step.citations_found || 0;
+  if (isPrecedent) {
+    return {
+      label,
+      outcome: count > 0 ? `${count} matched` : 'None',
+      icon: count > 0 ? 'check' : 'horizontal_rule',
+      iconClass: count > 0 ? 'text-severity-normal' : 'text-on-surface-variant/45',
+      outcomeMuted: count === 0,
+    };
+  }
+
+  if (isWeb) {
+    return {
+      label,
+      outcome: count > 0 ? `${count} ${count === 1 ? 'report' : 'reports'}` : 'None',
+      icon: count > 0 ? 'check' : 'horizontal_rule',
+      iconClass: count > 0 ? 'text-severity-normal' : 'text-on-surface-variant/45',
+      outcomeMuted: count === 0,
+    };
+  }
+
+  if (isNotice) {
+    return {
+      label,
+      outcome: count > 0 ? `${count} ${count === 1 ? 'notice' : 'notices'}` : 'None',
+      icon: count > 0 ? 'check' : 'horizontal_rule',
+      iconClass: count > 0 ? 'text-severity-normal' : 'text-on-surface-variant/45',
+      outcomeMuted: count === 0,
+    };
+  }
+
+  if (isYoutube) {
+    return {
+      label,
+      outcome: count > 0 ? `${count} ${count === 1 ? 'clip' : 'clips'}` : 'None',
+      icon: count > 0 ? 'check' : 'horizontal_rule',
+      iconClass: count > 0 ? 'text-severity-normal' : 'text-on-surface-variant/45',
+      outcomeMuted: count === 0,
+    };
+  }
+
+  return {
+    label,
+    outcome: count > 0 ? `${count} found` : 'Checked',
+    icon: 'check',
+    iconClass: 'text-severity-normal',
+    outcomeMuted: false,
+  };
+}
+
+export interface MinimalistSourceListProps {
+  citations: CitationItem[];
+  rowTestIdPrefix: string;
+  withAnchorIds?: boolean;
+  highlightedCitationId?: string | null;
+}
+
+export const MinimalistSourceList: React.FC<MinimalistSourceListProps> = ({
+  citations,
+  rowTestIdPrefix,
+  withAnchorIds = false,
+  highlightedCitationId = null,
+}) => {
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [showAll, setShowAll] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!highlightedCitationId) return;
+    const idx = citations.findIndex((c) => c.citation_id === highlightedCitationId);
+    if (idx >= INITIAL_VISIBLE_CITATIONS) {
+      setShowAll(true);
+    }
+  }, [highlightedCitationId, citations]);
+
+  const toggleRow = (cid: string) => {
+    setExpandedIds((prev) => ({ ...prev, [cid]: !prev[cid] }));
+  };
+
+  const hasHidden = citations.length > INITIAL_VISIBLE_CITATIONS;
+  const visibleCitations =
+    showAll || !hasHidden ? citations : citations.slice(0, INITIAL_VISIBLE_CITATIONS);
+  const hiddenCount = citations.length - INITIAL_VISIBLE_CITATIONS;
+
+  return (
+    <div className="flex flex-col">
+      <div className="divide-y divide-outline-variant/45 border-t border-outline-variant/45">
+        {visibleCitations.map((cit) => {
+          const info = humanizeCitation(cit);
+          const isExpanded = Boolean(expandedIds[cit.citation_id]);
+          const isHighlighted = highlightedCitationId === cit.citation_id;
+
+          return (
+            <div
+              key={cit.citation_id}
+              id={withAnchorIds ? `citation-${cit.citation_id}` : undefined}
+              data-testid={`${rowTestIdPrefix}-${cit.citation_id}`}
+              className={`print-avoid-break py-2.5 transition-colors duration-state-change ${
+                isHighlighted ? '-mx-2 rounded-sm bg-pivot-container/45 px-2' : ''
+              }`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                  <span className="w-6 shrink-0 font-mono text-[11.5px] text-on-surface-variant/65 tabular-nums">
+                    {cit.citation_id}
+                  </span>
+
+                  {info.isExternal ? (
+                    <a
+                      href={cit.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="print-citation-link font-kannada-safe min-w-0 truncate text-[13.5px] font-medium text-on-surface transition-colors hover:text-primary hover:underline"
+                    >
+                      {info.title}
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-expanded={info.note ? isExpanded : undefined}
+                      onClick={() => {
+                        if (info.note) toggleRow(cit.citation_id);
+                      }}
+                      className={`font-kannada-safe min-w-0 truncate text-left text-[13.5px] font-medium text-on-surface ${
+                        info.note
+                          ? 'cursor-pointer transition-colors hover:text-primary'
+                          : 'cursor-default'
+                      }`}
+                    >
+                      {info.title}
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5 text-[12px] text-on-surface-variant/70">
+                  {info.isKannada && (
+                    <>
+                      <span className="font-kannada-safe text-[11.5px]">ಕನ್ನಡ</span>
+                      <span aria-hidden="true" className="text-on-surface-variant/40">
+                        ·
+                      </span>
+                    </>
+                  )}
+
+                  {info.isHindi && (
+                    <>
+                      <span className="text-[11.5px]">हिन्दी</span>
+                      <span aria-hidden="true" className="text-on-surface-variant/40">
+                        ·
+                      </span>
+                    </>
+                  )}
+
+                  {info.isVideo && (
+                    <>
+                      <span className="text-[11.5px]">Video</span>
+                      <span aria-hidden="true" className="text-on-surface-variant/40">
+                        ·
+                      </span>
+                    </>
+                  )}
+
+                  {info.isExternal ? (
+                    <a
+                      href={cit.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      tabIndex={-1}
+                      className="no-print inline-flex items-center gap-0.5 text-[12px] text-on-surface-variant/70 transition-colors hover:text-primary"
+                    >
+                      <span>{info.sourceTag}</span>
+                      <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                        open_in_new
+                      </span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={() => {
+                        if (info.note) toggleRow(cit.citation_id);
+                      }}
+                      className={`text-[12px] text-on-surface-variant/70 ${
+                        info.note
+                          ? 'cursor-pointer transition-colors hover:text-on-surface'
+                          : 'cursor-default'
+                      }`}
+                    >
+                      {info.sourceTag}
+                    </button>
+                  )}
+
+                  {info.note && (
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      aria-label={`${isExpanded ? 'Hide' : 'Show'} note for ${cit.citation_id}`}
+                      onClick={() => toggleRow(cit.citation_id)}
+                      className="no-print -mr-1 inline-flex items-center justify-center rounded p-0.5 text-on-surface-variant/45 transition-colors hover:text-on-surface"
+                    >
+                      <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
+                        {isExpanded ? 'expand_less' : 'expand_more'}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isExpanded && info.note && (
+                <p className="font-kannada-safe mt-1 pl-[34px] pr-2 font-body text-[12.5px] leading-relaxed text-on-surface-variant">
+                  {info.note}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {hasHidden && (
+        <button
+          type="button"
+          data-testid="toggle-more-sources-btn"
+          onClick={() => setShowAll((prev) => !prev)}
+          className="no-print mt-2 self-start text-[12px] font-medium text-on-surface-variant/70 transition-colors hover:text-primary"
+        >
+          {showAll ? 'Show less' : `Show ${hiddenCount} more`}
+        </button>
+      )}
+    </div>
+  );
+};
 
 function formatIstClock(iso: string | null | undefined): string {
   if (!iso) return '';
@@ -697,7 +1126,7 @@ export const ActiveInvestigationView: React.FC<ActiveInvestigationViewProps> = (
 
                           {evidenceLine && (
                             <p className="font-kannada-safe mt-1 font-body text-body-md text-on-surface-variant">
-                              {evidenceLine}
+                              {stripMarkdownFormatting(evidenceLine)}
                             </p>
                           )}
                         </div>
@@ -732,7 +1161,7 @@ export const ActiveInvestigationView: React.FC<ActiveInvestigationViewProps> = (
                         </div>
                         <p className="font-kannada-safe font-body text-body-md text-on-surface-variant">
                           <strong className="text-on-surface">Checked:</strong>{' '}
-                          {step.checked_summary}
+                          {stripMarkdownFormatting(step.checked_summary)}
                         </p>
                         {step.probability_update && (
                           <p className="font-label text-label-sm text-primary">
@@ -777,182 +1206,75 @@ export const ActiveInvestigationView: React.FC<ActiveInvestigationViewProps> = (
             )}
           </section>
 
-          {/* RIGHT (5 cols): Sources Consulted */}
-          <aside className="flex flex-col gap-gutter-md rounded border border-outline-variant bg-surface-container-lowest p-gutter-xl lg:col-span-5">
+          {/* RIGHT (5 cols): Sources */}
+          <aside className="flex flex-col gap-gutter-sm rounded border border-outline-variant bg-surface-container-lowest p-gutter-xl lg:col-span-5">
             <div className="flex items-center justify-between gap-gutter-sm">
-              <div>
-                <h2 className="font-title text-title-md text-on-surface tabular-nums">
-                  Sources Consulted ({citations.length > 0 ? citations.length : researchSteps.length})
-                </h2>
-                <p className="font-body text-body-md text-on-surface-variant">
-                  {effectiveMode === 'live'
-                    ? 'Data feeds and reports queried to reach this conclusion.'
-                    : 'Historical feeds and reports queried for this date & hour.'}
-                </p>
-              </div>
-              <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                {formatIstClock(effectiveAnchorTs)}
+              <h2 className="font-title text-title-md text-on-surface">Sources</h2>
+              <span className="font-mono text-mono-sm text-on-surface-variant/70 tabular-nums">
+                {citations.length > 0
+                  ? citations.length
+                  : isStreaming || researchSteps.some((s) => s.status === 'started')
+                    ? 'Checking…'
+                    : researchSteps.length > 0
+                      ? researchSteps.length
+                      : ''}
               </span>
             </div>
 
-            {/* Temporal Fence Gate Notice when Post-Cutoff Items Were Filtered */}
-            {totalTemporalDropped > 0 && (
-              <div
-                data-testid="temporal-gate-notice"
-                className="flex items-center gap-gutter-xs rounded-sm bg-pivot-container px-gutter-md py-gutter-xs font-label text-label-sm text-on-pivot-container tabular-nums"
-              >
-                <span className="material-symbols-outlined text-[15px]" aria-hidden="true">
-                  lock_clock
-                </span>
-                <span>
-                  {totalTemporalDropped} post-cutoff source
-                  {totalTemporalDropped === 1 ? '' : 's'} filtered out by temporal fence
-                </span>
-              </div>
-            )}
-
-            {/* Citation Cards (when dossier ready) OR Live Research Step Feed Cards (while streaming) */}
+            {/* Verified Citations (when dossier ready) OR Minimalist Live Check Rows (while streaming) */}
             {citations.length > 0 ? (
-              <div className="flex max-h-[560px] flex-col gap-gutter-sm overflow-y-auto pr-0.5">
-                {citations.map((cit) => {
-                  const isExternal =
-                    cit.url.startsWith('http://') || cit.url.startsWith('https://');
-                  const isVideo = cit.source_type === 'youtube_video';
-
+              <MinimalistSourceList citations={citations} rowTestIdPrefix="source-card" />
+            ) : researchSteps.length > 0 ? (
+              <div className="divide-y divide-outline-variant/45 border-t border-outline-variant/45">
+                {researchSteps.map((step) => {
+                  const row = humanizeResearchStep(step);
                   return (
-                    <article
-                      key={cit.citation_id}
-                      data-testid={`source-card-${cit.citation_id}`}
-                      className="flex flex-col gap-gutter-xs rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md"
+                    <div
+                      key={step.step_id}
+                      data-testid={`live-step-card-${step.step_id}`}
+                      className="flex items-center justify-between gap-3 py-2.5"
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-mono-sm font-semibold text-primary">
-                            [{cit.citation_id}] {formatSourceTypeLabel(cit.source_type)}
-                          </span>
-
-                          <span className="rounded-sm border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label text-[11px] text-on-surface-variant">
-                            {cit.language === 'kn' ? 'ಕನ್ನಡ' : cit.language.toUpperCase()}
-                          </span>
-
-                          {isVideo && (
-                            <span className="inline-flex items-center gap-0.5 rounded-sm bg-severity-extreme-container px-1.5 py-0.5 font-label text-[11px] text-on-severity-extreme-container">
-                              <span
-                                className="material-symbols-outlined text-[13px]"
-                                aria-hidden="true"
-                              >
-                                smart_display
-                              </span>
-                              <span>Video</span>
-                            </span>
-                          )}
-                        </div>
-
-                        <span className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                          {formatIstClock(cit.published_at) || cit.published_at.slice(0, 10)}
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`material-symbols-outlined shrink-0 text-[15px] ${row.iconClass}`}
+                          aria-hidden="true"
+                        >
+                          {row.icon}
                         </span>
+                        <span className="truncate text-[13.5px] text-on-surface">{row.label}</span>
                       </div>
 
-                      <div>
-                        {isExternal ? (
-                          <a
-                            href={cit.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-kannada-safe inline-flex items-center gap-1 font-label text-label-lg text-primary hover:underline"
-                          >
-                            <span>{cit.title}</span>
-                            <span
-                              className="material-symbols-outlined shrink-0 text-[14px]"
-                              aria-hidden="true"
-                            >
-                              open_in_new
-                            </span>
-                          </a>
-                        ) : (
-                          <div className="font-kannada-safe font-label text-label-lg text-on-surface">
-                            {cit.title}
-                          </div>
-                        )}
-                      </div>
-
-                      <p className="font-kannada-safe font-body text-body-md text-on-surface-variant">
-                        {cit.snippet}
-                      </p>
-
-                      {cit.spatial_relevance && (
-                        <span className="font-mono text-mono-sm text-on-surface-variant">
-                          {cit.spatial_relevance}
-                        </span>
-                      )}
-                    </article>
+                      <span
+                        className={`shrink-0 text-[13px] tabular-nums ${
+                          row.outcomeMuted
+                            ? 'text-on-surface-variant/60'
+                            : 'text-on-surface-variant'
+                        }`}
+                      >
+                        {row.outcome}
+                      </span>
+                    </div>
                   );
                 })}
               </div>
-            ) : researchSteps.length > 0 ? (
-              <div className="flex flex-col gap-gutter-sm">
-                {researchSteps.map((step) => (
-                  <article
-                    key={step.step_id}
-                    data-testid={`live-step-card-${step.step_id}`}
-                    className="flex flex-col gap-gutter-xs rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-gutter-xs">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-label text-label-lg text-primary">{step.title}</span>
-                        {(step.language_scope ?? []).map((lang) => (
-                          <span
-                            key={lang}
-                            className="rounded-sm border border-outline-variant bg-surface-container-lowest px-1.5 py-0.5 font-label text-[11px] text-on-surface-variant"
-                          >
-                            {lang === 'kn' ? 'ಕನ್ನಡ' : lang.toUpperCase()}
-                          </span>
-                        ))}
-                        {step.phase === 'corroboration_youtube' && (
-                          <span className="inline-flex items-center gap-0.5 rounded-sm bg-severity-extreme-container px-1.5 py-0.5 font-label text-[11px] text-on-severity-extreme-container">
-                            <span
-                              className="material-symbols-outlined text-[13px]"
-                              aria-hidden="true"
-                            >
-                              smart_display
-                            </span>
-                            <span>Video</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1.5 font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                        {step.citations_found > 0 && <span>+{step.citations_found}</span>}
-                        {step.temporal_dropped_count > 0 && (
-                          <span>({step.temporal_dropped_count} gated)</span>
-                        )}
-                        <span
-                          className={`material-symbols-outlined text-[16px] ${
-                            step.status === 'started'
-                              ? 'animate-spin text-primary'
-                              : step.status === 'warning'
-                                ? 'text-severity-moderate'
-                                : 'text-severity-normal'
-                          }`}
-                          aria-hidden="true"
-                        >
-                          {step.status === 'started'
-                            ? 'progress_activity'
-                            : step.status === 'warning'
-                              ? 'warning'
-                              : 'check_circle'}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="font-kannada-safe font-body text-body-md text-on-surface-variant">
-                      {step.summary}
-                    </p>
-                  </article>
-                ))}
-              </div>
             ) : (
-              <div className="rounded-sm border border-outline-variant bg-surface-container-low p-gutter-md font-body text-body-md text-on-surface-variant">
-                Querying station telemetry, wind mixing layer, and local reports…
+              <div className="border-t border-outline-variant/45 py-3 text-[13px] text-on-surface-variant/75">
+                Checking station sensor and nearby monitors…
+              </div>
+            )}
+
+            {totalTemporalDropped > 0 && (
+              <div
+                data-testid="temporal-gate-notice"
+                className="flex items-center gap-1.5 pt-1 text-[12px] text-on-surface-variant/65 tabular-nums"
+              >
+                <span className="material-symbols-outlined text-[13px]" aria-hidden="true">
+                  lock
+                </span>
+                <span>
+                  {totalTemporalDropped} post-incident{' '}
+                  {totalTemporalDropped === 1 ? 'item' : 'items'} excluded
+                </span>
               </div>
             )}
           </aside>

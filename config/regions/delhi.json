@@ -1,0 +1,474 @@
+{
+  "region_id": "delhi",
+  "display_name": "Delhi-NCR Air-Quality Monitoring Network (DPCC / CPCB / CAQM)",
+  "default_center": {
+    "lat": 28.6139,
+    "lon": 77.2090,
+    "zoom": 11
+  },
+  "urban_cluster_radius_km": 15.0,
+  "sparse_neighbor_threshold_km": 40.0,
+  "languages": [
+    "en",
+    "hi"
+  ],
+  "language_names": {
+    "en": "English",
+    "hi": "Hindi"
+  },
+  "authorities": {
+    "instrumentation_maintenance": {
+      "authority_id": "instrumentation_maintenance",
+      "title": "DPCC / CPCB CAAQMS Instrumentation Maintenance Cell",
+      "jurisdiction": "Sensor calibration, BAM-1020 / optical chamber drying, telemetry logger & inlet maintenance across Delhi-NCR"
+    },
+    "municipal_ward_enforcement": {
+      "authority_id": "municipal_ward_enforcement",
+      "title": "MCD / NDMC Ward & Construction Dust Enforcement",
+      "jurisdiction": "GRAP C&D dust suppression, anti-smog guns, mechanical sweeping & open biomass/waste burning bans across Delhi wards"
+    },
+    "kspcb_industrial_inspectorate": {
+      "authority_id": "kspcb_industrial_inspectorate",
+      "title": "DPCC Industrial Inspectorate & CAQM Enforcement Squad",
+      "jurisdiction": "Conforming industrial estates (Wazirpur, Bawana, Okhla, Mundka, Narela), PNG fuel compliance, stack scrubbers & DG set enforcement"
+    },
+    "public_health_advisory": {
+      "authority_id": "public_health_advisory",
+      "title": "CAQM / DPCC Air Lab & GRAP Public Health Advisory Cell",
+      "jurisdiction": "GRAP Stage I-IV advisories, regional stubble/smog alerts, school outdoor activity advisories & vulnerable-group alerts"
+    }
+  },
+  "regional_rss_feeds": [
+    {
+      "feed_id": "indian_express_delhi",
+      "name": "Indian Express - Delhi",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://indianexpress.com/section/cities/delhi/feed/"
+    },
+    {
+      "feed_id": "the_hindu_delhi",
+      "name": "The Hindu - Delhi",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://www.thehindu.com/news/cities/Delhi/feeder/default.rss"
+    },
+    {
+      "feed_id": "toi_delhi",
+      "name": "Times of India - Delhi",
+      "lang": "en",
+      "kind": "rss",
+      "url": "https://timesofindia.indiatimes.com/rssfeeds/-2128839596.cms"
+    },
+    {
+      "feed_id": "navbharat_times_delhi",
+      "name": "Navbharat Times (नवभारत टाइम्स) - दिल्ली",
+      "lang": "hi",
+      "kind": "rss",
+      "url": "https://navbharattimes.indiatimes.com/metro/delhi/rssfeedsection/2123661.cms"
+    },
+    {
+      "feed_id": "oneindia_hindi",
+      "name": "OneIndia Hindi (वनइंडिया हिंदी)",
+      "lang": "hi",
+      "kind": "rss",
+      "url": "https://hindi.oneindia.com/rss/feeds/hindi-news-fb.xml"
+    },
+    {
+      "feed_id": "yt_aaj_tak_hindi",
+      "name": "Aaj Tak Official YouTube (आज तक)",
+      "lang": "hi",
+      "kind": "youtube_atom",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UCt4t-jeY85JegMlZ-E5UWtA"
+    },
+    {
+      "feed_id": "yt_ndtv_india_hindi",
+      "name": "NDTV India Hindi Official YouTube",
+      "lang": "hi",
+      "kind": "youtube_atom",
+      "url": "https://www.youtube.com/feeds/videos.xml?channel_id=UC9CYT9gSNLevX5ey2_6CK0Q"
+    }
+  ],
+  "stations": [
+    {
+      "station_id": "dl_anand_vihar",
+      "cpcb_station_code": "site_301",
+      "openaq_location_id": 8118,
+      "name": "Anand Vihar",
+      "city": "Delhi",
+      "district": "East Delhi",
+      "lat": 28.6469,
+      "lon": 77.3164,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "DPCC East Delhi & MCD Shahdara South Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Anand Vihar", "Anand Vihar ISBT", "Ghazipur", "Patparganj Industrial Area", "Delhi"],
+        "hi": ["आनंद विहार", "आनंद विहार बस अड्डा", "गाजीपुर", "पटपड़गंज", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_wazirpur",
+      "cpcb_station_code": "site_1432",
+      "openaq_location_id": 8119,
+      "name": "Wazirpur",
+      "city": "Delhi",
+      "district": "North West Delhi",
+      "lat": 28.6998,
+      "lon": 77.1654,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "DPCC Industrial Inspectorate - Wazirpur & MCD Keshav Puram Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Wazirpur", "Wazirpur Industrial Area", "Ashok Vihar", "Azadpur", "Delhi"],
+        "hi": ["वजीरपुर", "वजीरपुर औद्योगिक क्षेत्र", "अशोक विहार", "आजादपुर", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_okhla_phase2",
+      "cpcb_station_code": "site_1427",
+      "openaq_location_id": 8120,
+      "name": "Okhla Phase-2",
+      "city": "Delhi",
+      "district": "South East Delhi",
+      "lat": 28.5308,
+      "lon": 77.2713,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "DPCC Industrial Inspectorate - Okhla & MCD Central Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Okhla Phase 2", "Okhla Industrial Area", "Tughlakabad", "Tehkhand", "Delhi"],
+        "hi": ["ओखला फेज 2", "ओखला औद्योगिक क्षेत्र", "तुगलकाबाद", "तेहखंड", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_punjabi_bagh",
+      "cpcb_station_code": "site_104",
+      "openaq_location_id": 8121,
+      "name": "Punjabi Bagh",
+      "city": "Delhi",
+      "district": "West Delhi",
+      "lat": 28.6740,
+      "lon": 77.1310,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "DPCC West Delhi & MCD West Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Punjabi Bagh", "Rajouri Garden", "Moti Nagar", "Ring Road West Delhi", "Delhi"],
+        "hi": ["पंजाबी बाग", "राजौरी गार्डन", "मोती नगर", "पश्चिमी दिल्ली", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_rk_puram",
+      "cpcb_station_code": "site_103",
+      "openaq_location_id": 8122,
+      "name": "R.K. Puram",
+      "city": "Delhi",
+      "district": "South West Delhi",
+      "lat": 28.5633,
+      "lon": 77.1869,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "DPCC South Delhi & MCD South Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["RK Puram", "R.K. Puram", "Munirka", "Hauz Khas", "Delhi"],
+        "hi": ["आर के पुरम", "मुनिरका", "हौज खास", "दक्षिणी दिल्ली", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_ito",
+      "cpcb_station_code": "site_117",
+      "openaq_location_id": 8123,
+      "name": "ITO",
+      "city": "Delhi",
+      "district": "Central Delhi",
+      "lat": 28.6286,
+      "lon": 77.2410,
+      "zone_type": "traffic",
+      "tier": "core",
+      "authority": "CPCB Central Lab & MCD City-SP Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["ITO Delhi", "ITO Intersection", "Vikas Marg", "Pragati Maidan", "Delhi"],
+        "hi": ["आईटीओ दिल्ली", "आईटीओ चौराहा", "विकास मार्ग", "प्रगति मैदान", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_bawana",
+      "cpcb_station_code": "site_1560",
+      "openaq_location_id": 8124,
+      "name": "Bawana",
+      "city": "Delhi",
+      "district": "North West Delhi",
+      "lat": 28.7762,
+      "lon": 77.0511,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "DPCC Industrial Inspectorate - Bawana DSIIDC & MCD Narela Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Bawana", "Bawana Industrial Area", "DSIIDC Bawana", "Narela Bawana", "Delhi"],
+        "hi": ["बवाना", "बवाना औद्योगिक क्षेत्र", "नरेला बवाना", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_mundka",
+      "cpcb_station_code": "site_1561",
+      "openaq_location_id": 8125,
+      "name": "Mundka",
+      "city": "Delhi",
+      "district": "West Delhi",
+      "lat": 28.6847,
+      "lon": 77.0766,
+      "zone_type": "industrial",
+      "tier": "core",
+      "authority": "DPCC Industrial Inspectorate - Mundka & MCD Rohini/West Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Mundka", "Mundka Industrial Area", "Rohtak Road", "Nangloi", "Delhi"],
+        "hi": ["मुंडका", "मुंडका औद्योगिक क्षेत्र", "रोहतक रोड", "नांगलोई", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_dwarka_sec8",
+      "cpcb_station_code": "site_1421",
+      "openaq_location_id": 8126,
+      "name": "Dwarka Sector-8",
+      "city": "Delhi",
+      "district": "South West Delhi",
+      "lat": 28.5710,
+      "lon": 77.0719,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "DPCC South-West & MCD Najafgarh/Dwarka Sub-City Enforcement",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Dwarka Sector 8", "Dwarka", "Palam", "Dwarka Expressway", "Delhi"],
+        "hi": ["द्वारका सेक्टर 8", "द्वारका", "पालम", "द्वारका एक्सप्रेसवे", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_rohini",
+      "cpcb_station_code": "site_1429",
+      "openaq_location_id": 8127,
+      "name": "Rohini",
+      "city": "Delhi",
+      "district": "North West Delhi",
+      "lat": 28.7325,
+      "lon": 77.1199,
+      "zone_type": "residential",
+      "tier": "core",
+      "authority": "DPCC North-West & MCD Rohini Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Rohini", "Rohini Sector 16", "Pitampura", "Rithala", "Delhi"],
+        "hi": ["रोहिणी", "रोहिणी सेक्टर 16", "पीतमपुरा", "रिठाला", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_jahangirpuri",
+      "cpcb_station_code": "site_1423",
+      "openaq_location_id": 8128,
+      "name": "Jahangirpuri",
+      "city": "Delhi",
+      "district": "North Delhi",
+      "lat": 28.7328,
+      "lon": 77.1706,
+      "zone_type": "commercial",
+      "tier": "core",
+      "authority": "DPCC North Delhi & MCD Civil Lines / Bhalswa Sanitary Enforcement",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Jahangirpuri", "Bhalswa", "Bhalswa Landfill", "GT Karnal Road", "Delhi"],
+        "hi": ["जहांगीरपुरी", "भलस्वा", "भलस्वा लैंडफिल", "जीटी करनाल रोड", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_lodhi_road",
+      "cpcb_station_code": "site_122",
+      "openaq_location_id": 8129,
+      "name": "Lodhi Road",
+      "city": "Delhi",
+      "district": "New Delhi",
+      "lat": 28.5918,
+      "lon": 77.2273,
+      "zone_type": "background",
+      "tier": "core",
+      "authority": "IMD Mausam Bhawan & NDMC Environment Division",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Lodhi Road", "Lodhi Garden", "Jor Bagh", "Lutyens Delhi", "Delhi"],
+        "hi": ["लोधी रोड", "लोधी गार्डन", "जोर बाग", "मौसम भवन", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_narela",
+      "cpcb_station_code": "site_1425",
+      "openaq_location_id": 8130,
+      "name": "Narela",
+      "city": "Delhi",
+      "district": "North Delhi",
+      "lat": 28.8228,
+      "lon": 77.1020,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "DPCC Industrial Inspectorate - Narela DSIIDC & MCD Narela Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Narela", "Narela Industrial Area", "Singhu Border", "Delhi"],
+        "hi": ["नरेला", "नरेला औद्योगिक क्षेत्र", "सिंघु बॉर्डर", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_najafgarh",
+      "cpcb_station_code": "site_1424",
+      "openaq_location_id": 8131,
+      "name": "Najafgarh",
+      "city": "Delhi",
+      "district": "South West Delhi",
+      "lat": 28.5701,
+      "lon": 76.9338,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "DPCC South-West & MCD Najafgarh Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Najafgarh", "Jharoda Kalan", "South West Delhi", "Delhi"],
+        "hi": ["नजफगढ़", "झड़ौदा कलां", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_alipur",
+      "cpcb_station_code": "site_1559",
+      "openaq_location_id": 8132,
+      "name": "Alipur",
+      "city": "Delhi",
+      "district": "North Delhi",
+      "lat": 28.8153,
+      "lon": 77.1530,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "DPCC North & MCD Narela Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Alipur", "Alipur Delhi", "NH44 North Delhi", "Delhi"],
+        "hi": ["अलीपुर", "अलीपुर दिल्ली", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_sonia_vihar",
+      "cpcb_station_code": "site_1430",
+      "openaq_location_id": 8133,
+      "name": "Sonia Vihar",
+      "city": "Delhi",
+      "district": "North East Delhi",
+      "lat": 28.7105,
+      "lon": 77.2495,
+      "zone_type": "residential",
+      "tier": "live_sparse",
+      "authority": "DPCC North-East & MCD Shahdara North Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Sonia Vihar", "Wazirabad", "Karawal Nagar", "North East Delhi", "Delhi"],
+        "hi": ["सोनिया विहार", "वजीराबाद", "करावल नगर", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_aya_nagar",
+      "cpcb_station_code": "site_119",
+      "openaq_location_id": 8134,
+      "name": "Aya Nagar",
+      "city": "Delhi",
+      "district": "South Delhi",
+      "lat": 28.4707,
+      "lon": 77.1099,
+      "zone_type": "background",
+      "tier": "live_sparse",
+      "authority": "IMD / DPCC South Ridge & MCD South Zone",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Aya Nagar", "Aravalli Ridge South Delhi", "Sultanpur", "Delhi"],
+        "hi": ["आया नगर", "अरावली रिज", "सुल्तानपुर", "दिल्ली"]
+      }
+    },
+    {
+      "station_id": "dl_ncr_gurugram",
+      "cpcb_station_code": "site_146",
+      "openaq_location_id": 8135,
+      "name": "Vikas Sadan Gurugram",
+      "city": "Gurugram",
+      "district": "Gurugram NCR",
+      "lat": 28.4501,
+      "lon": 77.0263,
+      "zone_type": "commercial",
+      "tier": "live_sparse",
+      "authority": "HSPCB Gurugram Regional Office & CAQM NCR Cell",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Gurugram", "Gurgaon", "Vikas Sadan Gurugram", "Delhi NCR"],
+        "hi": ["गुरुग्राम", "गुड़गांव", "विकास सदन गुरुग्राम", "दिल्ली एनसीआर"]
+      }
+    },
+    {
+      "station_id": "dl_ncr_noida_sec62",
+      "cpcb_station_code": "site_152",
+      "openaq_location_id": 8136,
+      "name": "Noida Sector-62",
+      "city": "Noida",
+      "district": "Gautam Buddha Nagar NCR",
+      "lat": 28.6245,
+      "lon": 77.3577,
+      "zone_type": "commercial",
+      "tier": "live_sparse",
+      "authority": "UPPCB Noida Regional Office & CAQM NCR Cell",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Noida Sector 62", "Noida", "Indirapuram", "Delhi NCR"],
+        "hi": ["नोएडा सेक्टर 62", "नोएडा", "इंदिरापुरम", "दिल्ली एनसीआर"]
+      }
+    },
+    {
+      "station_id": "dl_ncr_ghaziabad_loni",
+      "cpcb_station_code": "site_5024",
+      "openaq_location_id": 8137,
+      "name": "Ghaziabad Loni",
+      "city": "Ghaziabad",
+      "district": "Ghaziabad NCR",
+      "lat": 28.7573,
+      "lon": 77.2787,
+      "zone_type": "industrial",
+      "tier": "live_sparse",
+      "authority": "UPPCB Ghaziabad Regional Office & CAQM NCR Cell",
+      "monitored_pollutants": ["pm25", "pm10", "no2", "so2", "co", "o3"],
+      "languages": ["en", "hi"],
+      "local_search_aliases": {
+        "en": ["Loni Ghaziabad", "Loni", "Ghaziabad Industrial Area", "Tronica City"],
+        "hi": ["लोनी गाजियाबाद", "लोनी", "गाजियाबाद", "दिल्ली एनसीआर"]
+      }
+    }
+  ]
+}

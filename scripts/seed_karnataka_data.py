@@ -108,6 +108,18 @@ def _load_karnataka_registry(regions_dir: Path) -> dict[str, Any]:
     return json.loads(reg_path.read_text(encoding="utf-8"))
 
 
+def _load_all_region_stations(regions_dir: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Load Karnataka stations and optional Delhi stations from ``config/regions/*.json``."""
+    ka_reg = _load_karnataka_registry(regions_dir)
+    ka_stations = list(ka_reg["stations"])
+    dl_path = regions_dir / "delhi.json"
+    dl_stations: list[dict[str, Any]] = []
+    if dl_path.exists():
+        dl_reg = json.loads(dl_path.read_text(encoding="utf-8"))
+        dl_stations = list(dl_reg.get("stations") or [])
+    return ka_stations, dl_stations
+
+
 def _fetch_live_open_meteo_snapshot(
     stations: list[dict[str, Any]],
     offline: bool = False,
@@ -126,6 +138,10 @@ def _fetch_live_open_meteo_snapshot(
         "Mangaluru": (12.8855, 74.8559),
         "Hubballi-Dharwad": (15.3587, 75.1404),
         "Kalaburagi": (17.3297, 76.8343),
+        "Delhi": (28.6139, 77.2090),
+        "Gurugram": (28.4501, 77.0263),
+        "Noida": (28.6245, 77.3577),
+        "Ghaziabad": (28.7573, 77.2787),
     }
     city_to_rep: dict[str, str] = {}
     for st in stations:
@@ -894,8 +910,10 @@ def _seed_sqlite_casebook(db_path: Path, precedents: list[dict[str, Any]]) -> in
     conn = sqlite3.connect(str(db_path))
     try:
         conn.executescript(SQLITE_DDL)
+        conn.execute("DELETE FROM precedent_episodes WHERE provenance_tier = 'curated'")
         ts_now = "2025-06-01T00:00:00Z"
         for p in precedents:
+            reg_id = p.get("region_id", "karnataka")
             conn.execute(
                 """
                 INSERT INTO precedent_episodes (
@@ -906,7 +924,7 @@ def _seed_sqlite_casebook(db_path: Path, precedents: list[dict[str, Any]]) -> in
                     citations_json, provenance_tier, source_investigation_id,
                     created_at, updated_at
                 ) VALUES (
-                    ?, 'karnataka', ?, ?, ?,
+                    ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?,
                     ?, ?, ?, ?, ?,
                     ?, ?, ?,
@@ -914,6 +932,7 @@ def _seed_sqlite_casebook(db_path: Path, precedents: list[dict[str, Any]]) -> in
                     ?, ?
                 )
                 ON CONFLICT(precedent_id) DO UPDATE SET
+                    region_id = excluded.region_id,
                     peak_value = excluded.peak_value,
                     pm25_pm10_ratio = excluded.pm25_pm10_ratio,
                     rh_pct = excluded.rh_pct,
@@ -929,6 +948,7 @@ def _seed_sqlite_casebook(db_path: Path, precedents: list[dict[str, Any]]) -> in
                 """,
                 (
                     p["precedent_id"],
+                    reg_id,
                     p["station_id"],
                     p["zone_type"],
                     p["episode_ts"],
@@ -952,7 +972,7 @@ def _seed_sqlite_casebook(db_path: Path, precedents: list[dict[str, Any]]) -> in
             )
         conn.commit()
         cur = conn.execute(
-            "SELECT COUNT(*) FROM precedent_episodes WHERE provenance_tier = 'curated'"
+            "SELECT COUNT(*) FROM precedent_episodes WHERE provenance_tier = 'curated' AND region_id = 'karnataka'"
         )
         return int(cur.fetchone()[0])
     finally:
@@ -1117,19 +1137,21 @@ def _generate_parquet_datasets(
                     ((hash(r.ts, r.station_id, 7) % 10000) / 10000.0) AS u2,
                     ((hash(r.station_id, r.ts, 19) % 10000) / 10000.0) AS u_drop,
                     CASE r.zone_type
-                        WHEN 'industrial' THEN 41.0
-                        WHEN 'traffic' THEN 39.0
-                        WHEN 'commercial' THEN 35.0
-                        WHEN 'residential' THEN 31.0
-                        ELSE 24.0
+                        WHEN 'industrial' THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 88.0 ELSE 41.0 END)
+                        WHEN 'traffic' THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 84.0 ELSE 39.0 END)
+                        WHEN 'commercial' THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 76.0 ELSE 35.0 END)
+                        WHEN 'residential' THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 68.0 ELSE 31.0 END)
+                        ELSE (CASE WHEN r.station_id LIKE 'dl_%' THEN 54.0 ELSE 24.0 END)
                     END AS zone_base_pm25,
                     CASE
-                        WHEN EXTRACT(MONTH FROM r.ts) IN (12, 1, 2) THEN 1.24
+                        WHEN EXTRACT(MONTH FROM r.ts) IN (12, 1, 2) THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 1.52 ELSE 1.24 END)
                         WHEN EXTRACT(MONTH FROM r.ts) IN (3, 4, 5) THEN 1.04
-                        WHEN EXTRACT(MONTH FROM r.ts) IN (6, 7, 8, 9) THEN 0.62
-                        ELSE 1.16
+                        WHEN EXTRACT(MONTH FROM r.ts) IN (6, 7, 8, 9) THEN (CASE WHEN r.station_id LIKE 'dl_%' THEN 0.56 ELSE 0.62 END)
+                        ELSE (CASE WHEN r.station_id LIKE 'dl_%' THEN 1.48 ELSE 1.16 END)
                     END AS season_mult,
                     CASE
+                        WHEN r.station_id LIKE 'dl_%' AND EXTRACT(MONTH FROM r.ts) IN (12, 1, 2) THEN -7.5
+                        WHEN r.station_id LIKE 'dl_%' AND EXTRACT(MONTH FROM r.ts) IN (4, 5, 6) THEN 8.5
                         WHEN r.city IN ('Kalaburagi', 'Vijayapura', 'Raichur', 'Ballari', 'Bidar', 'Yadgir', 'Koppal', 'Bagalkote') THEN 4.2
                         WHEN r.city IN ('Mangaluru', 'Udupi', 'Karwar') THEN 2.0
                         WHEN r.city IN ('Madikeri', 'Chikkamagaluru') THEN -3.2
@@ -1605,6 +1627,163 @@ def _generate_parquet_datasets(
                 [val, round(val / 0.77, 1), t_cur],
             )
 
+        # =====================================================================
+        # DELHI-NCR GOLDEN DEMO SCENARIOS & ACTIVE LIVE SPIKES
+        # =====================================================================
+        # 1. Delhi Golden 1: ITO Sensor Fault & Saturation (2025-11-11T09:00:00Z)
+        con.execute(
+            """
+            UPDATE telemetry_working
+            SET pm25 = 54.0, pm10 = 108.0, no2 = 34.0, so2 = 8.4, co = 0.88, o3 = 31.0,
+                rh_pct = 56.0, wind_speed_ms = 3.2, wind_dir_deg = 295.0, blh_m = 860.0,
+                sensor_status = 'ok', data_source = 'seeded_golden'
+            WHERE station_id LIKE 'dl_%'
+              AND ts BETWEEN TIMESTAMPTZ '2025-11-10T22:00:00Z' AND TIMESTAMPTZ '2025-11-11T14:00:00Z';
+            """
+        )
+        con.execute(
+            """
+            UPDATE telemetry_working
+            SET pm25 = 48.0, pm10 = 96.0, no2 = 32.0, so2 = 8.1, co = 0.84, o3 = 32.0,
+                rh_pct = 55.0, wind_speed_ms = 3.2, wind_dir_deg = 295.0, blh_m = 910.0,
+                sensor_status = 'flatlined', data_source = 'seeded_golden'
+            WHERE station_id = 'dl_ito'
+              AND ts BETWEEN TIMESTAMPTZ '2025-11-11T01:00:00Z' AND TIMESTAMPTZ '2025-11-11T08:00:00Z';
+            """
+        )
+        con.execute(
+            """
+            UPDATE telemetry_working
+            SET pm25 = 999.0, pm10 = 74.0, no2 = 32.5, so2 = 8.2, co = 0.85, o3 = 33.0,
+                rh_pct = 55.0, wind_speed_ms = 3.2, wind_dir_deg = 295.0, blh_m = 940.0,
+                sensor_status = 'saturated', data_source = 'seeded_golden'
+            WHERE station_id = 'dl_ito'
+              AND ts = TIMESTAMPTZ '2025-11-11T09:00:00Z';
+            """
+        )
+
+        # 2. Delhi Golden 2: Wazirpur Localized Industrial Pickling/Boiler Plume (2025-11-15T01:00:00Z)
+        con.execute(
+            """
+            UPDATE telemetry_working
+            SET pm25 = ROUND(48.0 + ((hash(station_id, ts) % 80) / 10.0), 1),
+                pm10 = ROUND(94.0 + ((hash(station_id, ts) % 110) / 10.0), 1),
+                no2 = 29.0, so2 = 7.8, co = 0.82, o3 = 24.0,
+                temp_c = 17.5, rh_pct = 64.0, wind_speed_ms = 2.8, wind_dir_deg = 305.0,
+                precip_mm = 0.0, blh_m = 310.0,
+                sensor_status = 'ok', data_source = 'seeded_golden'
+            WHERE station_id LIKE 'dl_%' AND station_id <> 'dl_wazirpur'
+              AND ts BETWEEN TIMESTAMPTZ '2025-11-14T19:00:00Z' AND TIMESTAMPTZ '2025-11-15T07:00:00Z';
+            """
+        )
+        for ts_s, pm25_v, pm10_v, no2_v, so2_v, co_v in [
+            ("2025-11-14T22:00:00Z", 124.0, 168.0, 48.0, 19.4, 1.45),
+            ("2025-11-14T23:00:00Z", 198.0, 254.0, 58.0, 28.6, 1.92),
+            ("2025-11-15T00:00:00Z", 256.0, 324.0, 66.0, 35.2, 2.28),
+            ("2025-11-15T01:00:00Z", 292.0, 368.0, 71.5, 39.8, 2.54),
+            ("2025-11-15T02:00:00Z", 238.0, 304.0, 62.0, 31.0, 2.08),
+            ("2025-11-15T03:00:00Z", 164.0, 218.0, 49.0, 21.5, 1.56),
+        ]:
+            con.execute(
+                """
+                UPDATE telemetry_working
+                SET pm25 = ?, pm10 = ?, no2 = ?, so2 = ?, co = ?, o3 = 18.0,
+                    temp_c = 17.2, rh_pct = 65.0, wind_speed_ms = 2.8, wind_dir_deg = 305.0,
+                    precip_mm = 0.0, blh_m = 290.0, sensor_status = 'ok', data_source = 'seeded_golden'
+                WHERE station_id = 'dl_wazirpur' AND ts = CAST(? AS TIMESTAMPTZ);
+                """,
+                [pm25_v, pm10_v, no2_v, so2_v, co_v, ts_s],
+            )
+
+        # 3. Delhi Golden 3: City-Wide Post-Harvest Stubble & Smog Plume (2025-11-04T16:00:00Z)
+        for ts_s, mult in [
+            ("2025-11-04T13:00:00Z", 0.65),
+            ("2025-11-04T14:00:00Z", 0.82),
+            ("2025-11-04T15:00:00Z", 0.94),
+            ("2025-11-04T16:00:00Z", 1.00),
+            ("2025-11-04T17:00:00Z", 0.91),
+            ("2025-11-04T18:00:00Z", 0.78),
+        ]:
+            con.execute(
+                f"""
+                UPDATE telemetry_working
+                SET pm25 = ROUND((CASE WHEN station_id = 'dl_anand_vihar' THEN 438.0 ELSE 372.0 + (hash(station_id) % 45) END) * {mult}, 1),
+                    pm10 = ROUND(((CASE WHEN station_id = 'dl_anand_vihar' THEN 438.0 ELSE 372.0 + (hash(station_id) % 45) END) * {mult}) / 0.81, 1),
+                    no2 = ROUND(54.0 + 32.0 * {mult}, 1),
+                    so2 = ROUND(18.0 + 22.0 * {mult}, 1),
+                    co = ROUND(1.35 + 1.65 * {mult}, 2),
+                    o3 = 19.0,
+                    temp_c = 18.4,
+                    rh_pct = 74.0,
+                    wind_speed_ms = 1.6,
+                    wind_dir_deg = 310.0,
+                    precip_mm = 0.0,
+                    blh_m = 185.0,
+                    sensor_status = 'ok',
+                    data_source = 'seeded_golden'
+                WHERE station_id LIKE 'dl_%' AND ts = TIMESTAMPTZ '{ts_s}';
+                """
+            )
+
+        # 4. Delhi Golden 4: Lodhi Road Dense Winter Dawn Radiation Fog (2025-11-19T01:00:00Z)
+        for ts_s, pm25_v, pm10_v, rh_v, ws_v, blh_v in [
+            ("2025-11-18T23:00:00Z", 128.0, 172.0, 93.5, 0.7, 155.0),
+            ("2025-11-19T00:00:00Z", 168.0, 224.0, 95.2, 0.6, 140.0),
+            ("2025-11-19T01:00:00Z", 196.0, 258.0, 96.0, 0.5, 130.0),
+            ("2025-11-19T02:00:00Z", 154.0, 206.0, 94.5, 0.7, 150.0),
+            ("2025-11-19T03:00:00Z", 96.0, 138.0, 86.0, 1.4, 280.0),
+        ]:
+            con.execute(
+                """
+                UPDATE telemetry_working
+                SET pm25 = ?, pm10 = ?, no2 = 19.5, so2 = 5.4, co = 0.62, o3 = 20.0,
+                    temp_c = 13.4, rh_pct = ?, wind_speed_ms = ?, wind_dir_deg = 290.0,
+                    precip_mm = 0.0, blh_m = ?, sensor_status = 'ok', data_source = 'seeded_golden'
+                WHERE station_id = 'dl_lodhi_road' AND ts = CAST(? AS TIMESTAMPTZ);
+                """,
+                [pm25_v, pm10_v, rh_v, ws_v, blh_v, ts_s],
+            )
+
+        # 5. Live Delhi spikes at end_dt so switching to Delhi NCR in Live Mode shows active spikes immediately
+        con.execute(
+            """
+            UPDATE telemetry_working
+            SET pm25 = 52.0, pm10 = 104.0, no2 = 31.0, so2 = 7.6, co = 0.78, o3 = 27.0,
+                rh_pct = 58.0, wind_speed_ms = 2.7, wind_dir_deg = 300.0, blh_m = 360.0,
+                sensor_status = 'ok'
+            WHERE station_id LIKE 'dl_%' AND station_id NOT IN ('dl_anand_vihar', 'dl_wazirpur')
+              AND ts BETWEEN CAST(? AS TIMESTAMPTZ) AND CAST(? AS TIMESTAMPTZ);
+            """,
+            [live_onset_iso, live_peak_iso],
+        )
+        for h_back, av_val, wz_val in [
+            (3, 168.0, 142.0),
+            (2, 224.0, 196.0),
+            (1, 278.0, 241.0),
+            (0, 318.0, 274.0),
+        ]:
+            t_cur = (end_dt - timedelta(hours=h_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            con.execute(
+                """
+                UPDATE telemetry_working
+                SET pm25 = ?, pm10 = ?, no2 = 68.0, so2 = 29.4, co = 2.24, o3 = 19.0,
+                    rh_pct = 61.0, wind_speed_ms = 2.7, wind_dir_deg = 300.0, blh_m = 310.0,
+                    sensor_status = 'ok', data_source = 'cpcb_live'
+                WHERE station_id = 'dl_anand_vihar' AND ts = CAST(? AS TIMESTAMPTZ);
+                """,
+                [av_val, round(av_val / 0.76, 1), t_cur],
+            )
+            con.execute(
+                """
+                UPDATE telemetry_working
+                SET pm25 = ?, pm10 = ?, no2 = 62.0, so2 = 34.8, co = 2.12, o3 = 18.0,
+                    rh_pct = 60.0, wind_speed_ms = 2.8, wind_dir_deg = 305.0, blh_m = 320.0,
+                    sensor_status = 'ok', data_source = 'cpcb_live'
+                WHERE station_id = 'dl_wazirpur' AND ts = CAST(? AS TIMESTAMPTZ);
+                """,
+                [wz_val, round(wz_val / 0.79, 1), t_cur],
+            )
+
         # Compute seasonal + hour-of-day baseline median & IQR per station, overriding Peenya 2025-11-14T02:00Z to 46.0 / 18.5
         con.execute(
             """
@@ -1799,6 +1978,144 @@ def _generate_parquet_datasets(
                 "[]",
                 None,
             ),
+            # Delhi Golden 1: ITO Sensor Fault
+            (
+                "anom_dl_ito_sensor_fault",
+                "dl_ito",
+                "pm25",
+                "2025-11-11T08:00:00Z",
+                "2025-11-11T09:00:00Z",
+                "2025-11-11T10:00:00Z",
+                2,
+                999.0,
+                54.0,
+                42.50,
+                0.99,
+                "extreme",
+                "rolling_seasonal_mad",
+                13.50,
+                55.0,
+                3.2,
+                295.0,
+                940.0,
+                '["flatline_streak","saturated_reading","pm25_gt_pm10","abrupt_single_sample_jump"]',
+                "Delhi Golden 1: ITO Sensor Fault & Saturation",
+            ),
+            # Delhi Golden 2: Wazirpur Localized Industrial Plume
+            (
+                "anom_dl_wazirpur_industrial_plume",
+                "dl_wazirpur",
+                "pm25",
+                "2025-11-14T22:00:00Z",
+                "2025-11-15T01:00:00Z",
+                "2025-11-15T03:00:00Z",
+                5,
+                292.0,
+                58.0,
+                9.14,
+                0.98,
+                "extreme",
+                "timesfm_bq",
+                0.79,
+                65.0,
+                2.8,
+                305.0,
+                290.0,
+                "[]",
+                "Delhi Golden 2: Wazirpur Pickling & Boiler Plume",
+            ),
+            # Delhi Golden 3: Anand Vihar & City-Wide Stubble/Festive Smog Plume
+            (
+                "anom_dl_anand_vihar_stubble_smog",
+                "dl_anand_vihar",
+                "pm25",
+                "2025-11-04T13:00:00Z",
+                "2025-11-04T16:00:00Z",
+                "2025-11-04T18:00:00Z",
+                6,
+                438.0,
+                64.0,
+                12.40,
+                0.99,
+                "extreme",
+                "timesfm_bq",
+                0.81,
+                74.0,
+                1.6,
+                310.0,
+                185.0,
+                "[]",
+                "Delhi Golden 3: Regional Stubble & Festive Smog Plume",
+            ),
+            # Delhi Golden 4: Lodhi Road Dense Winter Dawn Radiation Fog
+            (
+                "anom_dl_lodhi_road_winter_fog",
+                "dl_lodhi_road",
+                "pm25",
+                "2025-11-18T23:00:00Z",
+                "2025-11-19T01:00:00Z",
+                "2025-11-19T03:00:00Z",
+                4,
+                196.0,
+                48.0,
+                6.92,
+                0.95,
+                "extreme",
+                "rolling_seasonal_mad",
+                0.76,
+                96.0,
+                0.5,
+                290.0,
+                130.0,
+                '["high_rh_mist_risk","shallow_inversion"]',
+                "Delhi Golden 4: Lodhi Road Winter Dawn Radiation Fog",
+            ),
+            # Live Delhi Anand Vihar Anomaly at end_dt
+            (
+                f"anom_dl_anand_vihar_{end_dt.strftime('%Y%m%dT%H%MZ')}",
+                "dl_anand_vihar",
+                "pm25",
+                live_onset_iso,
+                live_peak_iso,
+                live_peak_iso,
+                4,
+                318.0,
+                62.0,
+                9.45,
+                0.98,
+                "extreme",
+                "rolling_seasonal_mad",
+                0.76,
+                61.0,
+                2.7,
+                300.0,
+                310.0,
+                "[]",
+                None,
+            ),
+            # Live Delhi Wazirpur Anomaly at end_dt
+            (
+                f"anom_dl_wazirpur_{end_dt.strftime('%Y%m%dT%H%MZ')}",
+                "dl_wazirpur",
+                "pm25",
+                live_onset_iso,
+                live_peak_iso,
+                live_peak_iso,
+                4,
+                274.0,
+                58.0,
+                8.32,
+                0.97,
+                "extreme",
+                "rolling_seasonal_mad",
+                0.79,
+                60.0,
+                2.8,
+                305.0,
+                320.0,
+                "[]",
+                None,
+            ),
         ]
 
         # Synchronous Bengaluru companion anomalies during Golden 3 (2025-10-20T17:00Z)
@@ -1830,6 +2147,39 @@ def _generate_parquet_datasets(
                     1.3,
                     82.0,
                     205.0,
+                    "[]",
+                    None,
+                )
+            )
+
+        # Synchronous Delhi-NCR companion anomalies during Delhi Golden 3 (2025-11-04T16:00:00Z)
+        for comp_st, comp_peak in [
+            ("dl_punjabi_bagh", 412.0),
+            ("dl_rk_puram", 396.0),
+            ("dl_rohini", 408.0),
+            ("dl_ito", 392.0),
+            ("dl_okhla_phase2", 388.0),
+        ]:
+            anomaly_rows.append(
+                (
+                    f"anom_{comp_st}_20251104T1600Z",
+                    comp_st,
+                    "pm25",
+                    "2025-11-04T13:00:00Z",
+                    "2025-11-04T16:00:00Z",
+                    "2025-11-04T18:00:00Z",
+                    6,
+                    comp_peak,
+                    60.0,
+                    11.20,
+                    0.99,
+                    "extreme",
+                    "timesfm_bq",
+                    0.81,
+                    74.0,
+                    1.6,
+                    310.0,
+                    185.0,
                     "[]",
                     None,
                 )
@@ -2064,6 +2414,382 @@ def _complete_twenty_precedents() -> list[dict[str, Any]]:
     return combined
 
 
+def _build_delhi_curated_precedents() -> list[dict[str, Any]]:
+    """Return 10 curated Delhi-NCR historical precedents with English + Hindi (`हिन्दी`) citations."""
+    return [
+        {
+            "precedent_id": "prec_dl_anand_vihar_20241101_diwali_stubble",
+            "region_id": "delhi",
+            "station_id": "dl_anand_vihar",
+            "zone_type": "traffic",
+            "episode_ts": "2024-11-01T16:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 442.0,
+            "pm25_pm10_ratio": 0.82,
+            "rh_pct": 74.0,
+            "wind_speed_ms": 1.4,
+            "wind_dir_deg": 308.0,
+            "blh_m": 180.0,
+            "season": "postmonsoon_festive",
+            "hour_of_day": 21,
+            "signature_tags": ["high_pm25_pm10_ratio", "city_wide_synchronous", "stubble_and_firecrackers"],
+            "approximate_cause_title": "Approximate Cause: Post-Harvest NW Stubble Plume & Deepavali Nocturnal Smog Episode",
+            "approximate_cause_summary": (
+                "Synchronous Delhi-NCR PM2.5 surge exceeding 400 ug/m3 under calm NW transport winds and shallow "
+                "180 m inversion, corroborated by CAQM GRAP Stage-III bulletins and Hindi/English press reports."
+            ),
+            "dominant_hypothesis": "regional_or_festival_plume",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "civic_notice",
+                    "title": "CAQM & DPCC Post-Diwali Ambient Air Quality Bulletin - Delhi NCR (Nov 2024)",
+                    "url": "https://caqm.nic.in/ambient-air-quality-bulletin-nov-2024",
+                    "published_at": "2024-11-02T09:00:00Z",
+                    "language": "en",
+                    "snippet": "CAAQMS monitors at Anand Vihar, Punjabi Bagh, RK Puram, and Rohini recorded synchronous PM2.5 peaks above 380 ug/m3 under NW transport winds.",
+                    "spatial_relevance": "Delhi-NCR airshed",
+                },
+                {
+                    "citation_id": "C2",
+                    "source_type": "news",
+                    "title": "दिवाली और पराली के धुएं से आनंद विहार में एक्यूआई गंभीर श्रेणी में पहुंचा (Navbharat Times)",
+                    "url": "https://navbharattimes.indiatimes.com/metro/delhi/anand-vihar-aqi-severe-diwali-stubble-2024",
+                    "published_at": "2024-11-02T05:30:00Z",
+                    "language": "hi",
+                    "snippet": "दिल्ली के आनंद विहार, वजीरपुर और पंजाबी बाग में रात के समय पराली और पटाखों के धुएं से पीएम 2.5 का स्तर तेजी से बढ़ा।",
+                    "spatial_relevance": "Anand Vihar & East Delhi",
+                },
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_wazirpur_20241212_pickling_boiler",
+            "region_id": "delhi",
+            "station_id": "dl_wazirpur",
+            "zone_type": "industrial",
+            "episode_ts": "2024-12-12T01:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 288.0,
+            "pm25_pm10_ratio": 0.79,
+            "rh_pct": 64.0,
+            "wind_speed_ms": 2.6,
+            "wind_dir_deg": 302.0,
+            "blh_m": 285.0,
+            "season": "winter_dry",
+            "hour_of_day": 6,
+            "signature_tags": ["high_pm25_pm10_ratio", "elevated_so2", "elevated_co", "isolated_industrial_corridor"],
+            "approximate_cause_title": "Approximate Cause: Wazirpur Nocturnal Steel Pickling & Unapproved Furnace Fuel Plume",
+            "approximate_cause_summary": (
+                "Localized pre-dawn fine-particulate and SO2/CO surge confined to Wazirpur Industrial Area while "
+                "Lodhi Road and Rohini remained moderate; linked to night-shift acid-pickling and boiler operations."
+            ),
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "civic_notice",
+                    "title": "DPCC & CAQM Flying Squad Night Inspection Report - Wazirpur Industrial Estate",
+                    "url": "https://dpcc.delhigovt.nic.in/inspection-wazirpur-industrial-2024-12",
+                    "published_at": "2024-12-13T11:00:00Z",
+                    "language": "en",
+                    "snippet": "Joint DPCC-CAQM teams inspected stainless-steel pickling and rolling units in Wazirpur upwind of CAAQMS for un-scrubbed stack emissions.",
+                    "spatial_relevance": "1.2 km NW (upwind) of Wazirpur CAAQMS",
+                },
+                {
+                    "citation_id": "C2",
+                    "source_type": "news",
+                    "title": "वजीरपुर औद्योगिक क्षेत्र में रात को फैक्ट्री धुएं पर डीपीसीसी की छापेमारी (Navbharat Times)",
+                    "url": "https://navbharattimes.indiatimes.com/metro/delhi/wazirpur-industrial-smoke-dpcc-raid-2024",
+                    "published_at": "2024-12-13T07:15:00Z",
+                    "language": "hi",
+                    "snippet": "वजीरपुर औद्योगिक क्षेत्र में अवैध ईंधन और बॉयलर धुएं की शिकायत के बाद प्रदूषण नियंत्रण टीम ने रात में निरीक्षण किया।",
+                    "spatial_relevance": "Wazirpur Industrial Area, North-West Delhi",
+                },
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_okhla_20250118_wte_industrial_plume",
+            "region_id": "delhi",
+            "station_id": "dl_okhla_phase2",
+            "zone_type": "industrial",
+            "episode_ts": "2025-01-18T22:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 264.0,
+            "pm25_pm10_ratio": 0.76,
+            "rh_pct": 62.0,
+            "wind_speed_ms": 2.4,
+            "wind_dir_deg": 115.0,
+            "blh_m": 295.0,
+            "season": "winter_dry",
+            "hour_of_day": 3,
+            "signature_tags": ["high_pm25_pm10_ratio", "elevated_co", "elevated_so2", "upwind_industrial"],
+            "approximate_cause_title": "Approximate Cause: Okhla Industrial Phase-II & Tehkhand Nocturnal Combustion Plume",
+            "approximate_cause_summary": (
+                "Overnight fine-aerosol and CO/SO2 spike in Okhla Phase-2 under ESE winds while South Delhi residential "
+                "monitors stayed lower; corroborated by local resident complaints and DPCC stack audits."
+            ),
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "Residents around Okhla Phase-2 flag night smoke and ash fallout - Indian Express",
+                    "url": "https://indianexpress.com/article/cities/delhi/okhla-phase-2-night-smoke-pollution-2025/",
+                    "published_at": "2025-01-19T06:40:00Z",
+                    "language": "en",
+                    "snippet": "Overnight PM2.5 readings at Okhla Phase-2 CAAQMS climbed past 250 ug/m3 amid complaints of industrial and waste smoke.",
+                    "spatial_relevance": "Okhla Industrial Area & Tehkhand",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_lodhi_road_20241228_radiation_fog",
+            "region_id": "delhi",
+            "station_id": "dl_lodhi_road",
+            "zone_type": "background",
+            "episode_ts": "2024-12-28T01:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 188.0,
+            "pm25_pm10_ratio": 0.74,
+            "rh_pct": 96.0,
+            "wind_speed_ms": 0.6,
+            "wind_dir_deg": 285.0,
+            "blh_m": 135.0,
+            "season": "winter_dry",
+            "hour_of_day": 6,
+            "signature_tags": ["high_rh_mist", "shallow_inversion", "flat_gases"],
+            "approximate_cause_title": "Approximate Cause: Dense Winter Dawn Radiation Fog & Hygroscopic Optical Scattering",
+            "approximate_cause_summary": (
+                "Pre-sunrise 96% RH zero-visibility radiation fog at IMD Lodhi Road inflating optical PM2.5 without "
+                "concurrent SO2/CO surge, clearing after mid-morning solar heating."
+            ),
+            "dominant_hypothesis": "humidity_inversion_artifact",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "Dense winter fog blankets Lutyens Delhi; IMD Lodhi Road records 96% humidity - The Hindu",
+                    "url": "https://www.thehindu.com/news/cities/Delhi/dense-winter-fog-lodhi-road-imd-dec-2024/article68911234.ece",
+                    "published_at": "2024-12-28T05:15:00Z",
+                    "language": "en",
+                    "snippet": "Calm surface winds and 96% relative humidity at Mausam Bhawan Lodhi Road produced dense dawn radiation fog across Central Delhi.",
+                    "spatial_relevance": "Lodhi Road IMD & Central New Delhi",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_ito_20240814_sensor_saturation",
+            "region_id": "delhi",
+            "station_id": "dl_ito",
+            "zone_type": "traffic",
+            "episode_ts": "2024-08-14T09:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 995.0,
+            "pm25_pm10_ratio": 13.82,
+            "rh_pct": 78.0,
+            "wind_speed_ms": 4.2,
+            "wind_dir_deg": 110.0,
+            "blh_m": 980.0,
+            "season": "monsoon",
+            "hour_of_day": 14,
+            "signature_tags": ["pm25_gt_pm10", "saturated_reading", "flatline_streak"],
+            "approximate_cause_title": "Approximate Cause: CPCB ITO Analyzer BAM Tape Moisture & Channel Saturation Glitch",
+            "approximate_cause_summary": (
+                "Single-channel PM2.5 spike to 995 ug/m3 while PM10 remained at 72 ug/m3 during monsoon afternoon; "
+                "confirmed as BAM sample-heater telemetry fault."
+            ),
+            "dominant_hypothesis": "sensor_fault",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "civic_notice",
+                    "title": "CPCB CCR Analyzer Calibration & Quarantine Note - ITO Station Site 117",
+                    "url": "https://cpcb.nic.in/caaqms-ito-calibration-note-2024-08",
+                    "published_at": "2024-08-15T10:00:00Z",
+                    "language": "en",
+                    "snippet": "Hourly PM2.5 channel saturation (>985 ug/m3 with PM2.5 > PM10) flagged as hardware telemetry fault and queued for flow/heater calibration.",
+                    "spatial_relevance": "ITO CAAQMS cabinet",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_dwarka_20240418_expressway_dust",
+            "region_id": "delhi",
+            "station_id": "dl_dwarka_sec8",
+            "zone_type": "residential",
+            "episode_ts": "2024-04-18T06:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 176.0,
+            "pm25_pm10_ratio": 0.31,
+            "rh_pct": 29.0,
+            "wind_speed_ms": 4.4,
+            "wind_dir_deg": 275.0,
+            "blh_m": 1240.0,
+            "season": "summer_premonsoon",
+            "hour_of_day": 11,
+            "signature_tags": ["low_pm25_pm10_ratio", "coarse_dust_dominance", "construction_corridor"],
+            "approximate_cause_title": "Approximate Cause: Dwarka Sector-8 Construction Trenching & Road Resuspension Dust",
+            "approximate_cause_summary": (
+                "Coarse-dominated particulate spike (PM2.5/PM10 = 0.31) under dry westerly winds, corroborated by "
+                "CAQM anti-dust inspection challans along Dwarka corridors."
+            ),
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "द्वारका सेक्टर-8 में निर्माण धूल उड़ने पर एमसीडी और डीपीसीसी ने लगाया जुर्माना (Navbharat Times)",
+                    "url": "https://navbharattimes.indiatimes.com/metro/delhi/dwarka-construction-dust-challan-2024",
+                    "published_at": "2024-04-19T06:00:00Z",
+                    "language": "hi",
+                    "snippet": "द्वारका सेक्टर-8 और आसपास बिना एंटी-स्मॉग गन और पानी छिड़काव के चल रहे निर्माण कार्यों पर कार्रवाई की गई।",
+                    "spatial_relevance": "Dwarka Sector-8 & Palam corridor",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_bawana_20250206_industrial_biomass",
+            "region_id": "delhi",
+            "station_id": "dl_bawana",
+            "zone_type": "industrial",
+            "episode_ts": "2025-02-06T00:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 272.0,
+            "pm25_pm10_ratio": 0.78,
+            "rh_pct": 61.0,
+            "wind_speed_ms": 2.5,
+            "wind_dir_deg": 315.0,
+            "blh_m": 305.0,
+            "season": "winter_dry",
+            "hour_of_day": 5,
+            "signature_tags": ["high_pm25_pm10_ratio", "elevated_so2", "elevated_co", "industrial_estate"],
+            "approximate_cause_title": "Approximate Cause: Bawana DSIIDC Nocturnal Boiler & Plastic/Rubber Scrap Burning Plume",
+            "approximate_cause_summary": (
+                "Pre-dawn fine-aerosol and SO2/CO surge in Bawana industrial sector under NW winds while central "
+                "Delhi stations remained near baseline."
+            ),
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "बवाना औद्योगिक क्षेत्र में रात को कचरा और स्क्रैप जलाने से बढ़ा प्रदूषण (OneIndia Hindi)",
+                    "url": "https://hindi.oneindia.com/news/delhi/bawana-industrial-area-night-waste-burning-2025",
+                    "published_at": "2025-02-06T08:10:00Z",
+                    "language": "hi",
+                    "snippet": "बवाना औद्योगिक क्षेत्र में देर रात रबर और प्लास्टिक स्क्रैप जलाए जाने से एक्यूआई में भारी उछाल दर्ज किया गया।",
+                    "spatial_relevance": "Bawana DSIIDC Industrial Area",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_jahangirpuri_20240512_bhalswa_fire",
+            "region_id": "delhi",
+            "station_id": "dl_jahangirpuri",
+            "zone_type": "commercial",
+            "episode_ts": "2024-05-12T14:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 254.0,
+            "pm25_pm10_ratio": 0.75,
+            "rh_pct": 42.0,
+            "wind_speed_ms": 3.1,
+            "wind_dir_deg": 245.0,
+            "blh_m": 520.0,
+            "season": "summer_premonsoon",
+            "hour_of_day": 19,
+            "signature_tags": ["high_pm25_pm10_ratio", "elevated_co", "landfill_fire_smoke"],
+            "approximate_cause_title": "Approximate Cause: Upwind Bhalswa Landfill Slope Smoldering Fire Plume",
+            "approximate_cause_summary": (
+                "Evening fine-smoke and CO surge at Jahangirpuri under WSW winds blowing directly from Bhalswa "
+                "sanitary landfill; corroborated by Delhi Fire Service tender deployment."
+            ),
+            "dominant_hypothesis": "localized_upwind_source",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "news",
+                    "title": "Smoke from Bhalswa landfill fire engulfs Jahangirpuri; DPCC seeks MCD report - Times of India",
+                    "url": "https://timesofindia.indiatimes.com/city/delhi/bhalswa-landfill-smoke-jahangirpuri-may-2024/articleshow/110054321.cms",
+                    "published_at": "2024-05-13T04:45:00Z",
+                    "language": "en",
+                    "snippet": "WSW winds pushed dense landfill smoke across GT Karnal Road and Jahangirpuri residential blocks on Sunday evening.",
+                    "spatial_relevance": "1.8 km WSW (upwind) of Jahangirpuri CAAQMS",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_punjabi_bagh_20241118_grap4_smog",
+            "region_id": "delhi",
+            "station_id": "dl_punjabi_bagh",
+            "zone_type": "residential",
+            "episode_ts": "2024-11-18T03:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 418.0,
+            "pm25_pm10_ratio": 0.80,
+            "rh_pct": 78.0,
+            "wind_speed_ms": 1.2,
+            "wind_dir_deg": 312.0,
+            "blh_m": 165.0,
+            "season": "postmonsoon_festive",
+            "hour_of_day": 8,
+            "signature_tags": ["city_wide_synchronous", "high_pm25_pm10_ratio", "shallow_inversion"],
+            "approximate_cause_title": "Approximate Cause: Regional Indo-Gangetic Stubble Plume & GRAP Stage-IV Smog Layer",
+            "approximate_cause_summary": (
+                "Multi-station severe smog episode across West, North, and Central Delhi under calm NW winds and "
+                "165 m inversion height prompting CAQM GRAP Stage-IV restrictions."
+            ),
+            "dominant_hypothesis": "regional_or_festival_plume",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "civic_notice",
+                    "title": "CAQM Order Invoking GRAP Stage-IV Severe+ Actions Across Delhi-NCR (Nov 2024)",
+                    "url": "https://caqm.nic.in/grap-stage-iv-order-nov-2024",
+                    "published_at": "2024-11-18T04:00:00Z",
+                    "language": "en",
+                    "snippet": "CAQM Sub-Committee invoked Stage-IV of GRAP as Delhi average AQI crossed 450 amid upper-level biomass smoke advection and calm winds.",
+                    "spatial_relevance": "Delhi-NCR regional airshed",
+                }
+            ],
+        },
+        {
+            "precedent_id": "prec_dl_rk_puram_20250109_ring_road_rush",
+            "region_id": "delhi",
+            "station_id": "dl_rk_puram",
+            "zone_type": "residential",
+            "episode_ts": "2025-01-09T14:00:00Z",
+            "pollutant": "pm25",
+            "peak_value": 146.0,
+            "pm25_pm10_ratio": 0.62,
+            "rh_pct": 66.0,
+            "wind_speed_ms": 1.5,
+            "wind_dir_deg": 280.0,
+            "blh_m": 260.0,
+            "season": "winter_dry",
+            "hour_of_day": 19,
+            "signature_tags": ["commuter_no2_comovement", "routine_rush_hour", "shallow_inversion"],
+            "approximate_cause_title": "Approximate Cause: Outer Ring Road Evening Commuter Peak Under Winter Inversion",
+            "approximate_cause_summary": (
+                "Evening rush-hour PM2.5 + NO2 peak along Outer Ring Road / Munirka flyover within the expected "
+                "winter weekday diurnal traffic envelope."
+            ),
+            "dominant_hypothesis": "routine_diurnal_traffic",
+            "citations": [
+                {
+                    "citation_id": "C1",
+                    "source_type": "civic_notice",
+                    "title": "DPCC Winter Diurnal Traffic Corridor Profile - South Delhi (Jan 2025)",
+                    "url": "https://dpcc.delhigovt.nic.in/winter-diurnal-profile-2025-01",
+                    "published_at": "2025-01-12T10:00:00Z",
+                    "language": "en",
+                    "snippet": "R.K. Puram CAAQMS exhibits recurring 19:00-21:30 IST commuter NO2 and PM2.5 peaks under shallow winter boundary layers.",
+                    "spatial_relevance": "R.K. Puram / Outer Ring Road corridor",
+                }
+            ],
+        },
+    ]
+
+
 def seed_karnataka_data(
     data_dir: Path | str | None = None,
     regions_dir: Path | str | None = None,
@@ -2092,32 +2818,37 @@ def seed_karnataka_data(
     if offline is None:
         offline = os.environ.get("SEED_OFFLINE", "").lower() in {"1", "true", "yes"}
 
-    registry = _load_karnataka_registry(resolved_regions_dir)
-    stations = registry["stations"]
-    precedents = _complete_twenty_precedents()
-    live_wx_rows = _fetch_live_open_meteo_snapshot(stations, offline=offline)
+    ka_stations, dl_stations = _load_all_region_stations(resolved_regions_dir)
+    all_stations = ka_stations + dl_stations
+    ka_precedents = _complete_twenty_precedents()
+    dl_precedents = _build_delhi_curated_precedents() if dl_stations else []
+    all_precedents = ka_precedents + dl_precedents
+    live_wx_rows = _fetch_live_open_meteo_snapshot(all_stations, offline=offline)
 
     now_utc = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     telemetry_rows, anomaly_rows = _generate_parquet_datasets(
         parquet_dir=parquet_dir,
-        stations=stations,
-        precedents=precedents,
+        stations=all_stations,
+        precedents=all_precedents,
         live_wx_rows=live_wx_rows,
         end_dt=now_utc,
     )
-    curated_count = _seed_sqlite_casebook(db_path=db_path, precedents=precedents)
+    curated_count = _seed_sqlite_casebook(db_path=db_path, precedents=all_precedents)
     elapsed = round(time.perf_counter() - t0, 3)
 
     return {
         "seeded": True,
         "data_dir": str(resolved_data_dir),
-        "station_count": len(stations),
-        "core_station_count": sum(1 for s in stations if s["tier"] == "core"),
-        "live_sparse_station_count": sum(1 for s in stations if s["tier"] == "live_sparse"),
+        "station_count": len(ka_stations),
+        "total_station_count": len(all_stations),
+        "delhi_station_count": len(dl_stations),
+        "core_station_count": sum(1 for s in ka_stations if s["tier"] == "core"),
+        "live_sparse_station_count": sum(1 for s in ka_stations if s["tier"] == "live_sparse"),
         "live_open_meteo_points": len(live_wx_rows),
         "telemetry_row_count": telemetry_rows,
         "anomaly_count": anomaly_rows,
         "curated_precedent_count": curated_count,
+        "delhi_curated_precedent_count": len(dl_precedents),
         "elapsed_sec": elapsed,
     }
 

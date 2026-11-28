@@ -167,6 +167,42 @@ function formatZoneLabel(zone: ZoneType | string | undefined): string {
   }
 }
 
+export function cleanEpisodeTitle(raw: string | null | undefined): string {
+  if (!raw) return 'Past Episode';
+  return raw
+    .replace(/^Approximate\s+(?:Corroborated\s+)?(?:Cause|Assessment):\s*/i, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .trim();
+}
+
+export function cleanEpisodeSummary(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const lines = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !/^#{1,6}\s+/.test(l))
+    .map((l) =>
+      l
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^[-*•+]\s+/, '')
+        .replace(/^\*\*[^*]{2,55}:\*\*\s*/, ''),
+    )
+    .filter(Boolean);
+  return (lines.length > 0 ? lines.join(' ') : raw)
+    .replace(/#{1,6}\s*Forensic Summary\s*/gi, '')
+    .replace(/-\s*\*\*[^*]{2,55}:\*\*\s*/g, '')
+    .replace(/\[\[(C\d+)\]\]\(#citation-C\d+\)/g, '')
+    .replace(/\s*\[C\d+(?:,\s*C\d+)*\]/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\bug\/m3\b/gi, 'µg/m³')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 function isStationNoData(st: StationListItem): boolean {
   return st.sensor_status === 'missing' || st.latest_pm25 === null;
 }
@@ -322,11 +358,12 @@ function deriveSpatialNeighbors(
   return withinRadius.length > 0 ? withinRadius.slice(0, 6) : computed.slice(0, 3);
 }
 
-type CameraPresetId = 'karnataka' | 'bengaluru' | 'india';
+type CameraPresetId = 'karnataka' | 'bengaluru' | 'delhi' | 'india';
 
 const CAMERA_PRESETS: Record<CameraPresetId, { label: string; lat: number; lng: number; zoom: number }> = {
   karnataka: { label: 'Karnataka', lat: 14.5204, lng: 75.7224, zoom: 7 },
   bengaluru: { label: 'Bengaluru', lat: 12.9716, lng: 77.5946, zoom: 11 },
+  delhi: { label: 'Delhi NCR', lat: 28.6139, lng: 77.2090, zoom: 11 },
   india: { label: 'India', lat: 21.1458, lng: 79.0882, zoom: 5 },
 };
 
@@ -412,6 +449,8 @@ const GoogleMapsApiStatusGuard: React.FC<{
 
 export interface SituationalMapViewProps {
   stations: StationListItem[];
+  activeRegionId?: string;
+  onSelectRegion?: (regionId: string) => void;
   regionDisplayName?: string;
   defaultCenter?: MapDefaultCenter;
   googleMapsApiKey: string;
@@ -434,6 +473,8 @@ export interface SituationalMapViewProps {
 
 export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
   stations,
+  activeRegionId = 'karnataka',
+  onSelectRegion,
   regionDisplayName = 'Karnataka',
   defaultCenter = { lat: 14.5204, lon: 75.7224, zoom: 7 },
   googleMapsApiKey,
@@ -455,13 +496,38 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
 }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [markerFilter, setMarkerFilter] = useState<'all' | 'spikes'>('all');
-  const [activePreset, setActivePreset] = useState<CameraPresetId>('karnataka');
+  const [activePreset, setActivePreset] = useState<CameraPresetId>(
+    activeRegionId === 'delhi' ? 'delhi' : 'karnataka',
+  );
   const [cameraRequest, setCameraRequest] = useState<CameraRequest | null>(null);
   const [hoveredStationId, setHoveredStationId] = useState<string | null>(null);
   const [precedentsOpen, setPrecedentsOpen] = useState<boolean>(true);
   const [mapsAuthError, setMapsAuthError] = useState<string | null>(null);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
 
   const trimmedMapsKey = googleMapsApiKey.trim();
+
+  // Pan map camera when region defaultCenter or activeRegionId changes
+  useEffect(() => {
+    setActivePreset((curr) => {
+      if (activeRegionId === 'delhi') return 'delhi';
+      if (curr === 'bengaluru') return 'bengaluru';
+      return 'karnataka';
+    });
+    setCameraRequest((prev) => ({
+      seq: (prev?.seq ?? 0) + 1,
+      lat: defaultCenter.lat,
+      lng: defaultCenter.lon,
+      zoom: defaultCenter.zoom,
+    }));
+  }, [activeRegionId, defaultCenter.lat, defaultCenter.lon, defaultCenter.zoom]);
+
+  // Auto-open inspector panel whenever a station is selected on the map
+  useEffect(() => {
+    if (selectedStationId) {
+      setSidebarCollapsed(false);
+    }
+  }, [selectedStationId]);
 
   // Reset Maps runtime/auth error when API key changes
   useEffect(() => {
@@ -565,6 +631,14 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
   const triggerPresetCamera = (presetId: CameraPresetId) => {
     const p = CAMERA_PRESETS[presetId];
     setActivePreset(presetId);
+    if (presetId === 'delhi' && activeRegionId !== 'delhi') {
+      onSelectRegion?.('delhi');
+    } else if (
+      (presetId === 'karnataka' || presetId === 'bengaluru') &&
+      activeRegionId !== 'karnataka'
+    ) {
+      onSelectRegion?.('karnataka');
+    }
     setCameraRequest((prev) => ({
       seq: (prev?.seq ?? 0) + 1,
       lat: p.lat,
@@ -575,11 +649,18 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
 
   const focusAndSelectStation = (st: StationListItem) => {
     onSelectStation(st.station_id);
+    const cityLower = st.city.toLowerCase();
+    const isDenseMetro =
+      cityLower.includes('bengaluru') ||
+      cityLower.includes('delhi') ||
+      cityLower.includes('noida') ||
+      cityLower.includes('gurugram') ||
+      cityLower.includes('ghaziabad');
     setCameraRequest((prev) => ({
       seq: (prev?.seq ?? 0) + 1,
       lat: st.lat,
       lng: st.lon,
-      zoom: st.city.toLowerCase().includes('bengaluru') ? 12 : 10,
+      zoom: isDenseMetro ? 12 : 10,
     }));
   };
 
@@ -676,79 +757,79 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
   const precedents: PrecedentEpisodeItem[] = inspector?.precedents ?? [];
 
   return (
-    <main className="flex-1 bg-surface-container-low p-gutter-lg">
-      <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-gutter-xl lg:grid-cols-12">
-        {/* LEFT (8 cols): Google Maps Situational Awareness Canvas */}
-        <section
-          id="map-container"
-          aria-label="Situational Awareness Sensor Map"
-          className="relative overflow-hidden rounded border border-outline-variant bg-surface-container-lowest lg:col-span-8"
-        >
-          {/* Floating Top-Left Search, Filter & Camera Preset Pill */}
-          <div className="absolute top-4 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-gutter-sm pointer-events-none">
-            <div className="pointer-events-auto flex flex-wrap items-center gap-gutter-sm rounded border border-outline-variant bg-surface-container-lowest/95 p-gutter-xs shadow-sm backdrop-blur-sm">
-              <div className="relative">
-                <span
-                  className="material-symbols-outlined pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[16px] text-on-surface-variant"
-                  aria-hidden="true"
-                >
-                  search
-                </span>
-                <input
-                  id="map-search"
-                  type="search"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  onKeyDown={handleSearchKeyDown}
-                  placeholder="Jump to city or sensor..."
-                  aria-label="Search map sensors"
-                  className="w-52 rounded-sm border border-outline-variant bg-surface-container-low py-1 pr-2 pl-8 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none sm:w-56"
-                />
-              </div>
-
-              <div
-                role="tablist"
-                aria-label="Filter map markers"
-                className="inline-flex items-center gap-gutter-xs rounded-sm bg-surface-container p-0.5"
+    <main className="relative flex flex-1 min-h-0 w-full flex-col overflow-hidden bg-surface-container-low lg:flex-row">
+      {/* LEFT: Full-Viewport Edge-to-Edge Google Maps Canvas */}
+      <section
+        id="map-container"
+        aria-label="Situational Awareness Sensor Map"
+        className="relative flex flex-1 min-h-[75dvh] w-full flex-col overflow-hidden bg-surface-container-lowest lg:min-h-0 lg:h-full"
+      >
+        {/* Floating Top Search, Filter, Camera Presets & Panel Toggle */}
+        <div className="pointer-events-none absolute top-3.5 left-4 right-4 z-10 flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-gutter-sm rounded border border-outline-variant bg-surface-container-lowest/95 p-gutter-xs shadow-sm backdrop-blur-sm">
+            <div className="relative">
+              <span
+                className="material-symbols-outlined pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-[16px] text-on-surface-variant"
+                aria-hidden="true"
               >
-                <button
-                  type="button"
-                  role="tab"
-                  id="map-filter-all"
-                  aria-selected={markerFilter === 'all'}
-                  onClick={() => setMarkerFilter('all')}
-                  className={`rounded-sm px-gutter-sm py-1 font-label text-label-sm transition-colors duration-state-change ${
-                    markerFilter === 'all'
-                      ? 'bg-surface-container-lowest text-primary shadow-sm'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  All ({stations.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id="map-filter-spikes"
-                  aria-selected={markerFilter === 'spikes'}
-                  onClick={() => setMarkerFilter('spikes')}
-                  className={`rounded-sm px-gutter-sm py-1 font-label text-label-sm transition-colors duration-state-change ${
-                    markerFilter === 'spikes'
-                      ? 'bg-surface-container-lowest text-primary shadow-sm'
-                      : 'text-on-surface-variant hover:text-on-surface'
-                  }`}
-                >
-                  Spikes ({spikeStations.length})
-                </button>
-              </div>
+                search
+              </span>
+              <input
+                id="map-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={handleSearchKeyDown}
+                placeholder="Jump to city or sensor..."
+                aria-label="Search map sensors"
+                className="w-52 rounded-sm border border-outline-variant bg-surface-container-low py-1 pr-2 pl-8 font-body text-body-md text-on-surface placeholder:text-on-surface-variant focus:border-primary focus:outline-none sm:w-56"
+              />
             </div>
 
-            {/* Camera Zoom Presets: Karnataka | Bengaluru | India */}
+            <div
+              role="tablist"
+              aria-label="Filter map markers"
+              className="inline-flex items-center gap-gutter-xs rounded-sm bg-surface-container p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                id="map-filter-all"
+                aria-selected={markerFilter === 'all'}
+                onClick={() => setMarkerFilter('all')}
+                className={`rounded-sm px-gutter-sm py-1 font-label text-label-sm transition-colors duration-state-change ${
+                  markerFilter === 'all'
+                    ? 'bg-surface-container-lowest text-primary shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                All ({stations.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="map-filter-spikes"
+                aria-selected={markerFilter === 'spikes'}
+                onClick={() => setMarkerFilter('spikes')}
+                className={`rounded-sm px-gutter-sm py-1 font-label text-label-sm transition-colors duration-state-change ${
+                  markerFilter === 'spikes'
+                    ? 'bg-surface-container-lowest text-primary shadow-sm'
+                    : 'text-on-surface-variant hover:text-on-surface'
+                }`}
+              >
+                Spikes ({spikeStations.length})
+              </button>
+            </div>
+          </div>
+
+          {/* Right Floating Group: Camera Zoom Presets + Inspector Drawer Toggle */}
+          <div className="pointer-events-auto flex items-center gap-gutter-xs">
             <div
               role="group"
               aria-label="Map region camera presets"
-              className="pointer-events-auto inline-flex items-center gap-gutter-xs rounded border border-outline-variant bg-surface-container-lowest/95 p-gutter-xs shadow-sm backdrop-blur-sm"
+              className="inline-flex items-center gap-gutter-xs rounded border border-outline-variant bg-surface-container-lowest/95 p-gutter-xs shadow-sm backdrop-blur-sm"
             >
-              {(['karnataka', 'bengaluru', 'india'] as CameraPresetId[]).map((presetId) => {
+              {(['karnataka', 'bengaluru', 'delhi', 'india'] as CameraPresetId[]).map((presetId) => {
                 const preset = CAMERA_PRESETS[presetId];
                 const isActive = activePreset === presetId;
                 return (
@@ -767,36 +848,50 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
                 );
               })}
             </div>
-          </div>
 
-          {/* Hover Tooltip */}
-          {hoveredStation && (
-            <div
-              data-testid="map-hover-tooltip"
-              role="tooltip"
-              className="pointer-events-none absolute right-4 bottom-14 z-20 rounded-sm border border-outline-variant bg-surface-container-lowest px-gutter-md py-gutter-xs shadow-md"
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed((curr) => !curr)}
+              aria-expanded={!sidebarCollapsed}
+              title={sidebarCollapsed ? 'Show sensor inspector panel' : 'Expand map to full width'}
+              className="hidden lg:inline-flex items-center gap-1 rounded border border-outline-variant bg-surface-container-lowest/95 px-gutter-sm py-1.5 font-label text-label-sm text-on-surface shadow-sm backdrop-blur-sm transition-colors duration-state-change hover:bg-surface-container"
             >
-              <div className="font-label text-label-lg text-on-surface">
-                {hoveredStation.name}, {hoveredStation.city}
-              </div>
-              <div className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                {isStationNoData(hoveredStation)
-                  ? 'Sensor installed · No recent data'
-                  : `PM2.5: ${Math.round(hoveredStation.latest_pm25 ?? 0)} µg/m³ · Wind ${formatWindDisplay(
-                      hoveredStation.latest_wind_speed_ms,
-                      hoveredStation.latest_wind_dir_deg,
-                    )}`}
-              </div>
-              <div className="font-label text-label-sm text-primary">Click to inspect</div>
-            </div>
-          )}
+              <span className="material-symbols-outlined text-[16px]" aria-hidden="true">
+                {sidebarCollapsed ? 'dock_to_left' : 'open_in_full'}
+              </span>
+              <span>{sidebarCollapsed ? 'Show Panel' : 'Full Map'}</span>
+            </button>
+          </div>
+        </div>
 
-          {/* Main Map Body: Real Google Maps JS API OR Honest Loading/Error State (Zero Fake Fallbacks) */}
+        {/* Hover Tooltip */}
+        {hoveredStation && (
           <div
-            className={`relative h-[580px] w-full ${
-              theme === 'dark' ? 'bg-[#121316]' : 'bg-[#EAEFF5]'
-            }`}
+            data-testid="map-hover-tooltip"
+            role="tooltip"
+            className="pointer-events-none absolute bottom-14 left-4 z-20 rounded-sm border border-outline-variant bg-surface-container-lowest/95 px-gutter-md py-gutter-xs shadow-md backdrop-blur-sm"
           >
+            <div className="font-label text-label-lg text-on-surface">
+              {hoveredStation.name}, {hoveredStation.city}
+            </div>
+            <div className="font-mono text-mono-sm text-on-surface-variant tabular-nums">
+              {isStationNoData(hoveredStation)
+                ? 'Sensor installed · No recent data'
+                : `PM2.5: ${Math.round(hoveredStation.latest_pm25 ?? 0)} µg/m³ · Wind ${formatWindDisplay(
+                    hoveredStation.latest_wind_speed_ms,
+                    hoveredStation.latest_wind_dir_deg,
+                  )}`}
+            </div>
+            <div className="font-label text-label-sm text-primary">Click to inspect</div>
+          </div>
+        )}
+
+        {/* Main Map Body: Real Google Maps JS API Filling 100% of Available Height & Width */}
+        <div
+          className={`relative flex-1 min-h-[75dvh] lg:min-h-0 lg:h-full w-full ${
+            theme === 'dark' ? 'bg-[#121316]' : 'bg-[#EAEFF5]'
+          }`}
+        >
             {isInitialLoading ? (
               <div
                 data-testid="map-loading-state"
@@ -964,37 +1059,39 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
             )}
           </div>
 
-          {/* Bottom VayuDrishti Legend Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-gutter-md border-t border-outline-variant bg-surface-container-lowest px-gutter-lg py-gutter-sm">
-            <span className="font-label text-label-lg text-on-surface tabular-nums">
-              {regionDisplayName} · {stations.length} Government Monitors
+          {/* Floating Bottom-Left Legend Pill (Zero Vertical Space Stolen from Map) */}
+          <div className="pointer-events-auto absolute bottom-4 left-4 z-10 flex flex-wrap items-center gap-gutter-md rounded border border-outline-variant bg-surface-container-lowest/92 px-gutter-md py-1.5 shadow-sm backdrop-blur-sm">
+            <span className="font-label text-label-sm text-on-surface tabular-nums">
+              {regionDisplayName} · {stations.length} Monitors
             </span>
-            <div className="flex flex-wrap items-center gap-gutter-md">
-              <span className="inline-flex items-center gap-gutter-xs font-label text-label-sm text-on-surface-variant">
-                <span className="h-2.5 w-2.5 rounded-full bg-severity-normal" /> Normal
+            <div className="flex flex-wrap items-center gap-gutter-sm">
+              <span className="inline-flex items-center gap-1 font-label text-[11px] text-on-surface-variant">
+                <span className="h-2 w-2 rounded-full bg-severity-normal" /> Normal
               </span>
-              <span className="inline-flex items-center gap-gutter-xs font-label text-label-sm text-on-surface-variant">
-                <span className="h-2.5 w-2.5 rounded-full bg-severity-moderate" /> Moderate
+              <span className="inline-flex items-center gap-1 font-label text-[11px] text-on-surface-variant">
+                <span className="h-2 w-2 rounded-full bg-severity-moderate" /> Moderate
               </span>
-              <span className="inline-flex items-center gap-gutter-xs font-label text-label-sm text-on-surface-variant">
-                <span className="h-2.5 w-2.5 rounded-full bg-severity-high" /> High
+              <span className="inline-flex items-center gap-1 font-label text-[11px] text-on-surface-variant">
+                <span className="h-2 w-2 rounded-full bg-severity-high" /> High
               </span>
-              <span className="inline-flex items-center gap-gutter-xs font-label text-label-sm text-on-surface-variant">
-                <span className="h-2.5 w-2.5 rounded-full bg-severity-extreme" /> Severe Spike
+              <span className="inline-flex items-center gap-1 font-label text-[11px] text-on-surface-variant">
+                <span className="h-2 w-2 rounded-full bg-severity-extreme" /> Severe
               </span>
-              <span className="inline-flex items-center gap-gutter-xs font-label text-label-sm text-on-surface-variant">
-                <span className="h-2.5 w-2.5 rounded-full border-2 border-dashed border-outline bg-surface-container-lowest" />{' '}
+              <span className="inline-flex items-center gap-1 font-label text-[11px] text-on-surface-variant">
+                <span className="h-2 w-2 rounded-full border border-dashed border-outline bg-surface-container-lowest" />{' '}
                 No Data
               </span>
             </div>
           </div>
         </section>
 
-        {/* RIGHT (4 cols): Editorial Overview + Progressive Sensor Inspector */}
+        {/* RIGHT: Docked Full-Height Scrollable Sensor Inspector Drawer */}
         <aside
           id="right-sidebar"
           aria-label="Sensor Inspector"
-          className="flex flex-col gap-gutter-lg rounded border border-outline-variant bg-surface-container-lowest p-gutter-xl lg:col-span-4"
+          className={`flex w-full shrink-0 flex-col gap-gutter-lg border-t border-outline-variant bg-surface-container-lowest p-gutter-xl lg:h-full lg:w-[390px] xl:w-[420px] lg:overflow-y-auto lg:border-t-0 lg:border-l ${
+            sidebarCollapsed ? 'lg:hidden' : ''
+          }`}
         >
           {!selectedStationId ? (
             /* Default View: Plain-English Overview + Active Spikes Triage */
@@ -1253,10 +1350,10 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
                             </div>
 
                             <div className="font-kannada-safe font-label text-label-lg text-on-surface">
-                              {prec.approximate_cause_title}
+                              {cleanEpisodeTitle(prec.approximate_cause_title)}
                             </div>
                             <p className="font-kannada-safe line-clamp-2 font-body text-body-md text-on-surface-variant">
-                              {prec.approximate_cause_summary}
+                              {cleanEpisodeSummary(prec.approximate_cause_summary)}
                             </p>
 
                             <div className="flex justify-end pt-0.5">
@@ -1307,7 +1404,6 @@ export const SituationalMapView: React.FC<SituationalMapViewProps> = ({
             </div>
           )}
         </aside>
-      </div>
     </main>
   );
 };

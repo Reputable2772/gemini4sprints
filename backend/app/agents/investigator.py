@@ -802,7 +802,7 @@ def _assemble_verified_dossier(
             )
         exec_md = (
             f"### Forensic Summary\n"
-            f"- **Telemetry & Aerosol Physics:** **{station.name}** recorded `PM2.5 = {measurement_summary.get('pm25_at_anchor')} ug/m3` "
+            f"- **Telemetry & Aerosol Physics:** **{station.name}** recorded `PM2.5 = {measurement_summary.get('pm25_at_anchor')} µg/m³` "
             f"(`PM2.5/PM10 = {measurement_summary.get('pm25_pm10_ratio')}`, `RH = {measurement_summary.get('rh_pct')}%`, "
             f"`z = {measurement_summary.get('diurnal_z_score')}`) [C1].\n"
             f"- **Spatial & Meteorological Context:** {spatial_summary.get('summary')} [C2].\n"
@@ -1095,7 +1095,7 @@ async def run_autonomous_investigation(
                     phase="measurement",
                     tool_name="inspect_measurement_integrity",
                     status="completed",
-                    title=f"Stage-1 Telemetry & Sensor Sanity Gate ({station.name})",
+                    title=f"{station.name} Sensor",
                     summary=res["summary"],
                     language_scope=["en"],
                     citations_found=c_added,
@@ -1130,9 +1130,9 @@ async def run_autonomous_investigation(
                     phase="spatial",
                     tool_name="analyze_spatial_neighbors_and_wind",
                     status="completed",
-                    title=f"Spatial & Upwind Station Check ({station.city} / Karnataka)",
+                    title="Nearby Monitors & Wind",
                     summary=res["summary"],
-                    language_scope=["en", "kn"],
+                    language_scope=["en"],
                     citations_found=c_added,
                     temporal_dropped_count=0,
                     metrics={
@@ -1172,9 +1172,9 @@ async def run_autonomous_investigation(
                     phase="precedent",
                     tool_name="search_precedent_casebook",
                     status="completed",
-                    title="Historical Precedent Casebook Lookup",
+                    title="Past Episodes",
                     summary=res["summary"],
-                    language_scope=["en", "kn"],
+                    language_scope=["en"],
                     citations_found=c_added,
                     temporal_dropped_count=int(res.get("temporal_dropped_count", 0)),
                     metrics={
@@ -1195,8 +1195,8 @@ async def run_autonomous_investigation(
             ):
                 step_counter += 1
                 msg = (
-                    "Skipped external industrial/media blame per BR-02 Measurement-First Gate: "
-                    "hard telemetry fault confirmed with clean neighboring stations."
+                    "External source search skipped because an on-site sensor fault was confirmed "
+                    "while nearby monitors stayed normal."
                 )
                 await _emit(
                     "research_step",
@@ -1205,9 +1205,9 @@ async def run_autonomous_investigation(
                         phase="corroboration_web",
                         tool_name="corroborate_external_sources",
                         status="completed",
-                        title="External Attribution Suppressed (BR-02 Sensor Gate)",
+                        title="External Search Skipped",
                         summary=msg,
-                        language_scope=["en", "kn"],
+                        language_scope=["en"],
                         citations_found=0,
                         temporal_dropped_count=0,
                     ),

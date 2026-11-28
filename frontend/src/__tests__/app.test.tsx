@@ -11,7 +11,10 @@ import {
   saveHandoffNote,
 } from '../api/client';
 import App, { resolveRuntimeMapsApiKey } from '../App';
-import ActiveInvestigationView from '../components/ActiveInvestigationView';
+import ActiveInvestigationView, {
+  humanizeCitation,
+  humanizeResearchStep,
+} from '../components/ActiveInvestigationView';
 import FinalBriefView, { linkifyInlineCitations } from '../components/FinalBriefView';
 import HistoryScrubberBar, {
   buildUtcIsoFromIstDateHour,
@@ -713,12 +716,17 @@ describe('VayuDrishti 3-Stage Progressive UI & Zero-Fallback Contracts', () => {
         operatingMode="strict_replay"
         onSelectLiveMode={() => {}}
         onSelectHistoryMode={() => {}}
+        activeRegionId="delhi"
+        onSelectRegion={() => {}}
         theme="light"
         onToggleTheme={() => {}}
       />,
     );
     expect(topHtml).toContain('VayuDrishti');
     expect(topHtml).toContain('Air Pollution Cause Investigator');
+    expect(topHtml).toContain('Karnataka');
+    expect(topHtml).toContain('Delhi NCR');
+    expect(topHtml).toContain('data-testid="region-switch-delhi"');
     expect(topHtml).toContain('Live Now');
     expect(topHtml).toContain('History');
 
@@ -861,11 +869,116 @@ describe('VayuDrishti 3-Stage Progressive UI & Zero-Fallback Contracts', () => {
     expect(html).toContain('data-testid="direction-pivot-callout"');
     expect(html).toContain('Agent Changed Direction');
     expect(html).toContain('Local Factory, Waste Burning, or Dust Upwind');
+    expect(html).toContain('>Sources<');
+    expect(html).toContain('Peenya Sensor');
     expect(html).toContain('ಪೀಣ್ಯ ಕೈಗಾರಿಕಾ ಪ್ರದೇಶದಲ್ಲಿ ರಾತ್ರಿ ದಟ್ಟ ಹೊಗೆ');
+    expect(html).toContain('prajavani.net');
     expect(html).toContain('ಕನ್ನಡ');
     expect(html).toContain('Video');
-    expect(html).toContain('1 post-cutoff source filtered out by temporal fence');
+    expect(html).not.toContain('>EN<');
+    expect(html).not.toContain('Residents in Peenya Phase-2 reported dense black smoke');
+    expect(html).toContain('data-testid="temporal-gate-notice"');
+    expect(html).toContain('1 post-incident item excluded');
     expect(html).toContain('Open Final Brief');
+
+    // Verify minimalist live check rows (zero warning icon on 0-match external checks, zero badge soup)
+    const streamingHtml = renderToStaticMarkup(
+      <ActiveInvestigationView
+        stationName="Peenya"
+        city="Bengaluru"
+        authority="KSPCB Regional Office - Peenya"
+        pm25={248.4}
+        severity="extreme"
+        operatingMode="past_date"
+        anchorTs="2025-11-14T02:00:00Z"
+        connectionState="streaming"
+        runInfo={null}
+        thinkingTurns={[]}
+        researchSteps={[
+          {
+            step_id: 's1',
+            phase: 'measurement',
+            tool_name: 'inspect_measurement_integrity',
+            status: 'completed',
+            title: 'Stage-1 Telemetry & Sensor Sanity Gate (Peenya)',
+            summary: 'Sensor verified.',
+            language_scope: ['en'],
+            citations_found: 1,
+            temporal_dropped_count: 0,
+            metrics: { sensor_status: 'ok' },
+          },
+          {
+            step_id: 's2',
+            phase: 'corroboration_youtube',
+            tool_name: 'youtube_discovery_and_video',
+            status: 'warning',
+            title: 'Quota-Safe YouTube Broadcast & Multimodal Video Check',
+            summary: 'Quota-safe YouTube EN+KN check completed: 0 short public clips matched',
+            language_scope: ['en', 'kn'],
+            citations_found: 0,
+            temporal_dropped_count: 2,
+            metrics: {},
+          },
+        ]}
+        latestScores={null}
+        scoreHistory={[]}
+        pivots={[]}
+        dossier={null}
+        error={null}
+        onBackToMap={() => {}}
+        onOpenFinalBrief={() => {}}
+      />,
+    );
+    expect(streamingHtml).toContain('Station sensor');
+    expect(streamingHtml).toContain('Verified');
+    expect(streamingHtml).toContain('Local video');
+    expect(streamingHtml).toContain('None');
+    expect(streamingHtml).toContain('horizontal_rule');
+    expect(streamingHtml).not.toContain('>warning<');
+    expect(streamingHtml).not.toContain('Quota-Safe');
+
+    // Verify humanizeCitation & humanizeResearchStep legacy SQLite sanitization
+    const legacyTel = humanizeCitation({
+      citation_id: 'C1',
+      source_type: 'telemetry',
+      title: 'CAAQMS Telemetry & Sanity Check — Silk Board (Bengaluru)',
+      url: '#telemetry-silk',
+      published_at: '2025-11-14T02:00:00Z',
+      language: 'en',
+      snippet: 'PM2.5=192.0 ug/m3, ratio=0.74, sensor_status=ok, flatline_hours=0, z=6.1.',
+    });
+    expect(legacyTel.title).toBe('Silk Board Sensor');
+    expect(legacyTel.sourceTag).toBe('Sensor');
+    expect(legacyTel.note).toContain('192.0 µg/m³');
+    expect(legacyTel.note).not.toContain('sensor_status');
+
+    const hindiCit = humanizeCitation({
+      citation_id: 'C4',
+      source_type: 'news',
+      title: 'वजीरपुर औद्योगिक क्षेत्र में रात को फैक्ट्री धुएं पर कार्रवाई',
+      url: 'https://navbharattimes.indiatimes.com/metro/delhi/wazirpur-smoke',
+      published_at: '2025-11-15T01:30:00Z',
+      language: 'hi',
+      snippet: 'वजीरपुर में बॉयलर धुएं की शिकायत।',
+    });
+    expect(hindiCit.isHindi).toBe(true);
+    expect(hindiCit.isKannada).toBe(false);
+    expect(hindiCit.sourceTag).toBe('navbharattimes.indiatimes.com');
+
+    expect(
+      humanizeResearchStep({
+        step_id: 's_prec',
+        phase: 'precedent',
+        tool_name: 'search_precedent_casebook',
+        status: 'completed',
+        title: 'Historical Precedent Casebook Lookup',
+        summary: 'Matched 3 episodes.',
+        language_scope: ['en'],
+        citations_found: 3,
+        temporal_dropped_count: 0,
+        metrics: {},
+      }),
+    ).toMatchObject({ label: 'Past episodes', outcome: '3 matched' });
   });
 
   it('renders FinalBriefView with 4 key measurements, Spike vs Normal SVG chart, bilingual citations, Open Questions, Authority Handoff & Export controls', () => {
