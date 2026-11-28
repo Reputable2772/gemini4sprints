@@ -1,0 +1,27 @@
+1
+00:00:00,100 --> 00:00:12,150
+VayuDrishti monitors 42 government air-quality stations across Bengaluru and 26 Karnataka districts in real time.
+
+2
+00:00:12,350 --> 00:00:23,400
+Selecting Peenya reveals a severe PM2.5 spike, a 15 km upwind wind cone, neighbor lines, and similar past episodes.
+
+3
+00:00:23,600 --> 00:00:36,590
+The 24-hour IST History Scrubber and Strict Replay [≤ T] lock freeze all telemetry and web evidence at incident time T.
+
+4
+00:00:36,790 --> 00:00:50,320
+Gemini 4 and Decision 1 calibrate 5 competing causes across 3 checkpoints—pivoting from city-wide smoke to a local upwind emitter.
+
+5
+00:00:50,520 --> 00:01:02,070
+Every check is auditable: structured Question → Checked → Update traces pair with ultra-minimalist English and Kannada (ಕನ್ನಡ) sources.
+
+6
+00:01:02,270 --> 00:01:15,640
+The Final Brief compares the PM2.5 spike against seasonal normal baselines, highlights open field checks, and pins cases to the Casebook.
+
+7
+00:01:15,840 --> 00:01:28,490
+VayuDrishti routes action cards and cited handoff notes ([C1]–[C3]) to the right local authority, with Markdown/PDF export and Dark Mode.
